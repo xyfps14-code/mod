@@ -14,10 +14,7 @@ jobs:
         run: cargo install cargo-skyline
 
       - name: Install Skyline toolchain
-        # cargo-skyline asks a yes/no question that needs a terminal,
-        # so run it under a pseudo-terminal and feed it "y".
-        shell: bash
-        run: script -qec "cargo skyline install" /dev/null < <(yes)
+        run: cargo skyline update-std
 
       - name: Build plugin
         run: cargo skyline build --release
