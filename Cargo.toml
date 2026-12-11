@@ -13,7 +13,7 @@ crate-type = ["cdylib"]
 skyline = "0.2.1"
 smash = { package = "skyline_smash", git = "https://github.com/ultimate-research/skyline-smash.git", features = ["weak_l2cvalue"] }
 smash_script = { git = "https://github.com/blu-dev/smash-script.git", branch = "development" }
-smashline = { git = "https://github.com/blu-dev/smashline.git" }
+smashline = { git = "https://github.com/blu-dev/smashline-2.git" }
 
 [profile.dev]
 panic = "abort"
