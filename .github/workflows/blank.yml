@@ -1,0 +1,29 @@
+name: Build NRO
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cargo-skyline
+        run: cargo install cargo-skyline
+
+      - name: Install Skyline toolchain
+        # cargo-skyline asks a yes/no question that needs a terminal,
+        # so run it under a pseudo-terminal and feed it "y".
+        shell: bash
+        run: script -qec "cargo skyline install" /dev/null < <(yes)
+
+      - name: Build plugin
+        run: cargo skyline build --release
+
+      - name: Upload plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: z_custom_overrides
+          path: target/aarch64-skyline-switch/release/*.nro
