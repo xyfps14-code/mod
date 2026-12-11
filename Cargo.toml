@@ -15,6 +15,9 @@ smash = { package = "skyline_smash", git = "https://github.com/ultimate-research
 smash_script = { git = "https://github.com/blu-dev/smash-script.git", branch = "development" }
 smashline = { git = "https://github.com/blu-dev/smashline-2.git" }
 
+[patch.crates-io]
+nnsdk = { git = "https://github.com/ultimate-research/nnsdk-rs.git" }
+
 [profile.dev]
 panic = "abort"
 
