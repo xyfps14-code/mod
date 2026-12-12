@@ -10,14 +10,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: dtolnay/rust-toolchain@nightly
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: "plugin"
+
       - name: Install cargo-skyline
-        run: cargo install cargo-skyline
+        run: cargo install --git https://github.com/jam1garner/cargo-skyline cargo-skyline
 
       - name: Install Skyline toolchain
-        run: cargo skyline update-std
+        run: cargo-skyline skyline update-std
 
       - name: Build plugin
-        run: cargo skyline build --release
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+          GIT_TERMINAL_PROMPT: "0"
+        run: cargo-skyline skyline build --release
 
       - name: Upload plugin
         uses: actions/upload-artifact@v4
