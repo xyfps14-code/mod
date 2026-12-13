@@ -12,6 +12,7 @@ use smash::lib::lua_const::*;
 use smash::lua2cpp::L2CFighterCommon;
 use smash::phx::{Hash40, Vector3f};
 use smashline::*;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 struct Step {
     motion: &'static str,
@@ -70,10 +71,11 @@ const STEPS: &[Step] = &[
 
 // Power multipliers for bair and Falcon Punch (1.0 = unchanged). Raise for
 // more knockback; this also raises damage, and it is not a true knockback edit.
-const BAIR_POWER_MUL: f32 = 1.2;
-const FPUNCH_POWER_MUL: f32 = 1.5;
-const DSMASH_POWER_MUL: f32 = 1.2;
-const USMASH_POWER_MUL: f32 = 1.2;
+const BAIR_POWER_MUL: f32 = 1.4;
+const FSMASH_POWER_MUL: f32 = 1.4;
+const FPUNCH_POWER_MUL: f32 = 2.0;
+const DSMASH_POWER_MUL: f32 = 1.4;
+const USMASH_POWER_MUL: f32 = 1.4;
 // Throws may ignore this multiplier; if bthrow doesn't change, that's why.
 const BTHROW_POWER_MUL: f32 = 1.3;
 
@@ -87,16 +89,24 @@ const JAB_CANCEL_START: f32 = 5.0;
 // true once the cancel works.
 const JAB_CANCEL_ON_HIT_ONLY: bool = false;
 
-// --- Falcon Dive height ---
-// Rebuffed's vl.prc has height multiplier 1.2 (vanilla 1.0), special fall
-// speed 0.8 and landing lag 20. Those are PARAM values set by Blood Falcon's
-// own plugin, which this plugin cannot read or change. As an approximation,
-// this adds extra upward movement during the rise. Tune UP_B_EXTRA_RISE: it is
-// distance added per frame, so 0.0 = vanilla and larger = higher.
-const UP_B_EXTRA_RISE: f32 = 0.25;
-// Animation frame range of the rise to boost (GUESSED, check in game)
-const UP_B_BOOST_FROM: f32 = 8.0;
-const UP_B_BOOST_TO: f32 = 36.0;
+// --- Falcon Dive height multiplier ---
+// The real height multiplier is a PARAM set by Blood Falcon's own plugin
+// (Rebuffed uses 1.2; vanilla is 1.0), which this plugin cannot change. This
+// emulates it instead: each frame of the rise it measures how far Falcon
+// actually moved up and adds (MULT - 1.0) times that extra. So 1.0 = no
+// change, 1.5 = rises 50% higher. Applies for the whole up special.
+const UP_B_HEIGHT_MULT: f32 = 1.5;
+// Used instead when you are out of jumps (set higher for a stronger last-chance recovery)
+const UP_B_HEIGHT_MULT_NO_JUMPS: f32 = 1.5;
+
+// Previous-frame height per player slot (NaN = not in up special)
+static PREV_Y: [AtomicU32; 8] = [
+    AtomicU32::new(0x7fc00000), AtomicU32::new(0x7fc00000),
+    AtomicU32::new(0x7fc00000), AtomicU32::new(0x7fc00000),
+    AtomicU32::new(0x7fc00000), AtomicU32::new(0x7fc00000),
+    AtomicU32::new(0x7fc00000), AtomicU32::new(0x7fc00000),
+];
+const NAN_BITS: u32 = 0x7fc00000;
 
 unsafe extern "C" fn captain_main(fighter: &mut L2CFighterCommon) {
     let boma = fighter.module_accessor;
@@ -127,6 +137,9 @@ unsafe extern "C" fn captain_main(fighter: &mut L2CFighterCommon) {
     let is_bair = motion == Hash40::new("attack_air_b").hash;
     let is_fpunch = motion == Hash40::new("special_n").hash
         || motion == Hash40::new("special_air_n").hash;
+    let is_fsmash = motion == Hash40::new("attack_s4_s").hash
+        || motion == Hash40::new("attack_s4_hi").hash
+        || motion == Hash40::new("attack_s4_lw").hash;
     let is_dsmash = motion == Hash40::new("attack_lw4").hash;
     let is_usmash = motion == Hash40::new("attack_hi4").hash;
     let is_bthrow = motion == Hash40::new("throw_b").hash;
@@ -134,6 +147,8 @@ unsafe extern "C" fn captain_main(fighter: &mut L2CFighterCommon) {
         AttackModule::set_power_mul(boma, BAIR_POWER_MUL);
     } else if is_fpunch {
         AttackModule::set_power_mul(boma, FPUNCH_POWER_MUL);
+    } else if is_fsmash {
+        AttackModule::set_power_mul(boma, FSMASH_POWER_MUL);
     } else if is_dsmash {
         AttackModule::set_power_mul(boma, DSMASH_POWER_MUL);
     } else if is_usmash {
@@ -152,13 +167,29 @@ unsafe extern "C" fn captain_main(fighter: &mut L2CFighterCommon) {
         CancelModule::enable_cancel(boma);
     }
 
-    // --- Falcon Dive height (approximation, see note above) ---
-    if status == *FIGHTER_STATUS_KIND_SPECIAL_HI
-        && frame >= UP_B_BOOST_FROM
-        && frame <= UP_B_BOOST_TO
-    {
-        let up = Vector3f { x: 0.0, y: UP_B_EXTRA_RISE, z: 0.0 };
-        PostureModule::add_pos(boma, &up);
+    // --- Falcon Dive height multiplier (emulated, see note above) ---
+    let slot = (WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID) as usize) & 7;
+    if status == *FIGHTER_STATUS_KIND_SPECIAL_HI {
+        let y_now = PostureModule::pos_y(boma);
+        let prev = f32::from_bits(PREV_Y[slot].load(Ordering::Relaxed));
+        if !prev.is_nan() {
+            let dy = y_now - prev;
+            if dy > 0.0 {
+                let jumps_used = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT);
+                let jumps_max = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT_MAX);
+                let mult = if jumps_used >= jumps_max {
+                    UP_B_HEIGHT_MULT_NO_JUMPS
+                } else {
+                    UP_B_HEIGHT_MULT
+                };
+                let up = Vector3f { x: 0.0, y: dy * (mult - 1.0), z: 0.0 };
+                PostureModule::add_pos(boma, &up);
+            }
+        }
+        // Store height after our boost so it isn't counted as natural movement
+        PREV_Y[slot].store(PostureModule::pos_y(boma).to_bits(), Ordering::Relaxed);
+    } else {
+        PREV_Y[slot].store(NAN_BITS, Ordering::Relaxed);
     }
 
     // --- Jab 1 / 2 tilt cancel ---
