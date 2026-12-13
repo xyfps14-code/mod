@@ -68,6 +68,15 @@ const STEPS: &[Step] = &[
     Step { motion: "attack_air_lw", from: 18.0, to: END,  rate: 1.6 },
 ];
 
+// Power multipliers for bair and Falcon Punch (1.0 = unchanged). Raise for
+// more knockback; this also raises damage, and it is not a true knockback edit.
+const BAIR_POWER_MUL: f32 = 1.2;
+const FPUNCH_POWER_MUL: f32 = 1.5;
+const DSMASH_POWER_MUL: f32 = 1.2;
+const USMASH_POWER_MUL: f32 = 1.2;
+// Throws may ignore this multiplier; if bthrow doesn't change, that's why.
+const BTHROW_POWER_MUL: f32 = 1.3;
+
 // Frame dthrow becomes interruptible. Rebuffed uses 28. Lower = act sooner,
 // but if it is before the opponent is released the throw may get cut off.
 const DTHROW_CANCEL_FRAME: f32 = 28.0;
@@ -84,10 +93,10 @@ const JAB_CANCEL_ON_HIT_ONLY: bool = false;
 // own plugin, which this plugin cannot read or change. As an approximation,
 // this adds extra upward movement during the rise. Tune UP_B_EXTRA_RISE: it is
 // distance added per frame, so 0.0 = vanilla and larger = higher.
-const UP_B_EXTRA_RISE: f32 = 0.12;
+const UP_B_EXTRA_RISE: f32 = 0.25;
 // Animation frame range of the rise to boost (GUESSED, check in game)
 const UP_B_BOOST_FROM: f32 = 8.0;
-const UP_B_BOOST_TO: f32 = 30.0;
+const UP_B_BOOST_TO: f32 = 36.0;
 
 unsafe extern "C" fn captain_main(fighter: &mut L2CFighterCommon) {
     let boma = fighter.module_accessor;
@@ -110,6 +119,27 @@ unsafe extern "C" fn captain_main(fighter: &mut L2CFighterCommon) {
     }
     if in_table {
         MotionModule::set_rate(boma, rate);
+    }
+
+    // --- Extra knockback on bair and Falcon Punch (approximation) ---
+    // Scales the move's power while it is active. Knockback grows with damage,
+    // so it launches farther but also hits harder. 1.0 = unchanged.
+    let is_bair = motion == Hash40::new("attack_air_b").hash;
+    let is_fpunch = motion == Hash40::new("special_n").hash
+        || motion == Hash40::new("special_air_n").hash;
+    let is_dsmash = motion == Hash40::new("attack_lw4").hash;
+    let is_usmash = motion == Hash40::new("attack_hi4").hash;
+    let is_bthrow = motion == Hash40::new("throw_b").hash;
+    if is_bair {
+        AttackModule::set_power_mul(boma, BAIR_POWER_MUL);
+    } else if is_fpunch {
+        AttackModule::set_power_mul(boma, FPUNCH_POWER_MUL);
+    } else if is_dsmash {
+        AttackModule::set_power_mul(boma, DSMASH_POWER_MUL);
+    } else if is_usmash {
+        AttackModule::set_power_mul(boma, USMASH_POWER_MUL);
+    } else if is_bthrow {
+        AttackModule::set_power_mul(boma, BTHROW_POWER_MUL);
     }
 
     // --- Dthrow: no "can't move" ending ---
