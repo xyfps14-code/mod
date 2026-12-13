@@ -46,13 +46,25 @@ const STEPS: &[Step] = &[
     Step { motion: "attack_air_f", from: 29.0, to: END, rate: 1.6 },
     // Bair
     Step { motion: "attack_air_b", from: 1.0, to: 8.0, rate: 2.0 },
-    // Uair
+    // Tilt ending lag. GUESSED starting frames: set each "from" to the frame
+    // right after the tilt's last hitbox (check in a hitbox viewer), or the
+    // hitbox timing will speed up too. Raise the rate for less endlag.
+    Step { motion: "attack_s3_s",  from: 24.0, to: END, rate: 1.5 },
+    Step { motion: "attack_s3_hi", from: 24.0, to: END, rate: 1.5 },
+    Step { motion: "attack_s3_lw", from: 24.0, to: END, rate: 1.5 },
+    Step { motion: "attack_hi3",    from: 22.0, to: END, rate: 1.5 },
+    Step { motion: "attack_lw3",    from: 15.0, to: END, rate: 1.5 },
+    // Uair: faster startup (Rebuffed has the hit on frame 6), then the 1.25x late rate
+    Step { motion: "attack_air_hi", from: 1.0,  to: 5.0, rate: 1.4 },
     Step { motion: "attack_air_hi", from: 16.0, to: END, rate: 1.25 },
     // Dair
     Step { motion: "attack_air_lw", from: 1.0,  to: 15.0, rate: 1.5 },
     Step { motion: "attack_air_lw", from: 16.0, to: 19.0, rate: 0.2 },
     Step { motion: "attack_air_lw", from: 18.0, to: END,  rate: 1.6 },
 ];
+
+// Frame dthrow becomes interruptible (Rebuffed: 28)
+const DTHROW_CANCEL_FRAME: f32 = 28.0;
 
 // Earliest frame jab 1/2 can cancel into a tilt
 const JAB_CANCEL_START: f32 = 5.0;
@@ -79,6 +91,14 @@ unsafe extern "C" fn captain_main(fighter: &mut L2CFighterCommon) {
     }
     if in_table {
         MotionModule::set_rate(boma, rate);
+    }
+
+    // --- Dthrow interruptible on frame 28 (Rebuffed), so uair can follow ---
+    if StatusModule::status_kind(boma) == *FIGHTER_STATUS_KIND_THROW
+        && motion == Hash40::new("throw_lw").hash
+        && frame >= DTHROW_CANCEL_FRAME
+    {
+        CancelModule::enable_cancel(boma);
     }
 
     // --- Jab 1 / 2 tilt cancel ---
