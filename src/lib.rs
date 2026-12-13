@@ -1,9 +1,9 @@
 // Blood Falcon: Rebuffed-style speed modifiers + jab 1/2 -> tilt cancels
-// Smashline 2. UNTESTED (could not be built here). Check names against your
-// smashline / skyline-smash versions.
+// Smashline 2 plugin. UNTESTED (could not be built here). If the build fails,
+// check constant names against your skyline-smash version.
 //
-// Rates come from the Rebuffed changelog. Where the changelog says
-// "speed modifier on frame N" with no end, I treat it as "from frame N onward".
+// Rates come from the Rebuffed changelog. Where it says "speed modifier on
+// frame N" with no end, this treats it as "from frame N onward".
 // Later entries in STEPS win over earlier ones when ranges overlap.
 
 use smash::app::lua_bind::*;
@@ -15,7 +15,7 @@ use smashline::*;
 struct Step {
     motion: &'static str,
     from: f32, // first animation frame this rate applies to
-    to: f32,   // last animation frame (999.0 = rest of the move)
+    to: f32,   // last animation frame (END = rest of the move)
     rate: f32,
 }
 
@@ -30,7 +30,7 @@ const STEPS: &[Step] = &[
     Step { motion: "attack_s3_s",  from: 1.0, to: 8.0, rate: 2.0 },
     Step { motion: "attack_s3_hi", from: 1.0, to: 8.0, rate: 2.0 },
     Step { motion: "attack_s3_lw", from: 1.0, to: 8.0, rate: 2.0 },
-    // Dtilt: changelog only says "speed modified" with no number. Add yours here.
+    // Dtilt: changelog only says "speed modified" with no number. Add yours:
     // Step { motion: "attack_lw3", from: 1.0, to: END, rate: 1.0 },
     // Fsmash (all angles)
     Step { motion: "attack_s4_s",  from: 1.0, to: 12.0, rate: 1.8 },
@@ -65,8 +65,8 @@ unsafe extern "C" fn captain_main(fighter: &mut L2CFighterCommon) {
     let frame = MotionModule::frame(boma);
 
     // --- Speed modifiers ---
-    // Only touch motions that appear in the table, and reset to 1.0 when no
-    // step matches, otherwise the last rate would stick.
+    // Only touch motions in the table, and reset to 1.0 when no step matches,
+    // otherwise the last rate would stick.
     let mut in_table = false;
     let mut rate = 1.0_f32;
     for s in STEPS {
@@ -115,4 +115,11 @@ pub fn install() {
         .set_costume((24..=31).collect())
         .on_line(Main, captain_main)
         .install();
+}
+
+// Entry point. Without this, Skyline never runs install() and the plugin
+// does nothing.
+#[skyline::main(name = "z_custom_overrides")]
+pub fn main() {
+    install();
 }
