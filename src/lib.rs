@@ -155,6 +155,11 @@ unsafe extern "C" fn captain_main(fighter: &mut L2CFighterCommon) {
         AttackModule::set_power_mul(boma, USMASH_POWER_MUL);
     } else if is_bthrow {
         AttackModule::set_power_mul(boma, BTHROW_POWER_MUL);
+    } else {
+        // The multiplier sticks until it is changed, so always put it back to
+        // normal when not in one of the boosted moves. Without this, every
+        // move after a boosted one (like Falcon Punch) kept the boost.
+        AttackModule::set_power_mul(boma, 1.0);
     }
 
     // --- Dthrow: no "can't move" ending ---
