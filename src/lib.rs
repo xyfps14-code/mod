@@ -1,251 +1,170 @@
-// Blood Falcon: Rebuffed-style speed modifiers, jab 1/2 -> tilt cancels,
-// shorter tilt/dthrow endlag, faster uair, and a higher Falcon Dive.
-// Smashline 2 plugin. UNTESTED (could not be built here). If the build fails,
-// check constant names against your skyline-smash version.
-//
-// Rates follow the Rebuffed changelog where it gave numbers. "Speed modifier
-// on frame N" with no end is treated as "from frame N onward". Later entries
-// in STEPS win over earlier ones when ranges overlap.
+//! Luigi Thunderhand for vanilla Ultimate - port of HDR's neutral special.
+//! Needs: the two d00special*nthunder.nuanmb files in Luigi's motion folder AND the two
+//! motion entries (motion_patch_thunderhand.yaml) merged into Luigi's motion_list.bin.
+//! UNTESTED. Based on HDR scripts (AGPL-3.0: keep that license if you share this).
 
 use smash::app::lua_bind::*;
 use smash::lib::lua_const::*;
-use smash::lua2cpp::L2CFighterCommon;
-use smash::phx::{Hash40, Vector3f};
+use smash::lib::L2CValue;
+use smash::lua2cpp::{L2CAgentBase, L2CFighterCommon};
+use smash::phx::Hash40;
+use smash_script::macros::*;
+use smash_script::*;
 use smashline::*;
-use std::sync::atomic::{AtomicU32, Ordering};
 
-struct Step {
-    motion: &'static str,
-    from: f32, // first animation frame this rate applies to
-    to: f32,   // last animation frame (END = rest of the move)
-    rate: f32,
+// ---------------- status: hold Special early in neutral B -> Thunderhand ----------------
+
+unsafe fn is_thunder_motion(fighter: &mut L2CFighterCommon) -> bool {
+    let kind = MotionModule::motion_kind(fighter.module_accessor);
+    kind == Hash40::new("special_n_thunder").hash || kind == Hash40::new("special_air_n_thunder").hash
 }
 
-const END: f32 = 999.0;
+unsafe fn on_ground(fighter: &mut L2CFighterCommon) -> bool {
+    StatusModule::situation_kind(fighter.module_accessor) == *SITUATION_KIND_GROUND
+}
 
-const STEPS: &[Step] = &[
-    // Jab 3
-    Step { motion: "attack_13", from: 9.0, to: END, rate: 1.15 },
-    // Dash attack
-    Step { motion: "attack_dash", from: 18.0, to: END, rate: 1.4 },
-    // Ftilt startup (all angles)
-    Step { motion: "attack_s3_s",  from: 1.0, to: 8.0, rate: 2.0 },
-    Step { motion: "attack_s3_hi", from: 1.0, to: 8.0, rate: 2.0 },
-    Step { motion: "attack_s3_lw", from: 1.0, to: 8.0, rate: 2.0 },
-    // Fsmash (all angles)
-    Step { motion: "attack_s4_s",  from: 1.0, to: 12.0, rate: 1.8 },
-    Step { motion: "attack_s4_hi", from: 1.0, to: 12.0, rate: 1.8 },
-    Step { motion: "attack_s4_lw", from: 1.0, to: 12.0, rate: 1.8 },
-    // Dsmash
-    Step { motion: "attack_lw4", from: 1.0, to: 12.0, rate: 3.0 },
-    // Nair
-    Step { motion: "attack_air_n", from: 13.0, to: 16.0, rate: 0.6 },
-    Step { motion: "attack_air_n", from: 17.0, to: END,  rate: 1.5 },
-    // Fair
-    Step { motion: "attack_air_f", from: 1.0,  to: 9.0, rate: 1.5 },
-    Step { motion: "attack_air_f", from: 29.0, to: END, rate: 1.6 },
-    // Bair
-    Step { motion: "attack_air_b", from: 1.0, to: 8.0, rate: 2.0 },
-    // Tilt ending lag. GUESSED start frames: set each "from" to the frame right
-    // after the tilt's last hitbox (check a hitbox viewer), or the hitbox
-    // timing will speed up too. Raise the rate for less endlag.
-    Step { motion: "attack_s3_s",  from: 24.0, to: END, rate: 1.5 },
-    Step { motion: "attack_s3_hi", from: 24.0, to: END, rate: 1.5 },
-    Step { motion: "attack_s3_lw", from: 24.0, to: END, rate: 1.5 },
-    Step { motion: "attack_hi3",    from: 22.0, to: END, rate: 1.5 },
-    Step { motion: "attack_lw3",    from: 15.0, to: END, rate: 1.5 },
-    // Dthrow ending lag (not interruptible, just shorter so uair can follow).
-    // GUESSED start frame: set it to just after the opponent is released.
-    Step { motion: "throw_lw", from: 28.0, to: END, rate: 1.5 },
-    // Uair: faster startup (Rebuffed has the hit on frame 6), then late rate
-    Step { motion: "attack_air_hi", from: 1.0,  to: 5.0, rate: 1.7 },
-    // Ending: a faster ending lets you act sooner after the hit, which is
-    // what lets you chase with another uair or follow-up. If the hitbox gets
-    // cut short, move this "from" later.
-    Step { motion: "attack_air_hi", from: 16.0, to: END, rate: 1.6 },
-    // Dair
-    Step { motion: "attack_air_lw", from: 1.0,  to: 15.0, rate: 1.5 },
-    Step { motion: "attack_air_lw", from: 16.0, to: 19.0, rate: 0.2 },
-    Step { motion: "attack_air_lw", from: 18.0, to: END,  rate: 1.6 },
-];
+unsafe extern "C" fn special_n_main(fighter: &mut L2CFighterCommon) -> L2CValue {
+    if on_ground(fighter) {
+        GroundModule::correct(fighter.module_accessor, smash::app::GroundCorrectKind(*GROUND_CORRECT_KIND_GROUND_CLIFF_STOP));
+        KineticModule::change_kinetic(fighter.module_accessor, *FIGHTER_KINETIC_TYPE_GROUND_STOP);
+        MotionModule::change_motion(fighter.module_accessor, Hash40::new("special_n"), 0.0, 1.0, false, 0.0, false, false);
+    } else {
+        GroundModule::correct(fighter.module_accessor, smash::app::GroundCorrectKind(*GROUND_CORRECT_KIND_AIR));
+        KineticModule::change_kinetic(fighter.module_accessor, *FIGHTER_KINETIC_TYPE_FALL);
+        MotionModule::change_motion(fighter.module_accessor, Hash40::new("special_air_n"), 0.0, 1.0, false, 0.0, false, false);
+    }
+    fighter.main_shift(special_n_main_loop)
+}
 
-// Power multipliers for bair and Falcon Punch (1.0 = unchanged). Raise for
-// more knockback; this also raises damage, and it is not a true knockback edit.
-const BAIR_POWER_MUL: f32 = 1.4;
-const FSMASH_POWER_MUL: f32 = 1.4;
-const FPUNCH_POWER_MUL: f32 = 2.0;
-const DSMASH_POWER_MUL: f32 = 1.4;
-const USMASH_POWER_MUL: f32 = 1.4;
-// Throws may ignore this multiplier; if bthrow doesn't change, that's why.
-const BTHROW_POWER_MUL: f32 = 1.3;
-
-// Frame dthrow becomes interruptible. Rebuffed uses 28. Lower = act sooner,
-// but if it is before the opponent is released the throw may get cut off.
-const DTHROW_CANCEL_FRAME: f32 = 28.0;
-
-// Earliest frame jab 1/2 can cancel into a tilt
-const JAB_CANCEL_START: f32 = 5.0;
-// Set to false while testing so you can rule out the hit check; switch to
-// true once the cancel works.
-const JAB_CANCEL_ON_HIT_ONLY: bool = false;
-
-// --- Falcon Dive height multiplier ---
-// The real height multiplier is a PARAM set by Blood Falcon's own plugin
-// (Rebuffed uses 1.2; vanilla is 1.0), which this plugin cannot change. This
-// emulates it instead: each frame of the rise it measures how far Falcon
-// actually moved up and adds (MULT - 1.0) times that extra. So 1.0 = no
-// change, 1.5 = rises 50% higher. Applies for the whole up special.
-const UP_B_HEIGHT_MULT: f32 = 1.5;
-// Used instead when you are out of jumps (set higher for a stronger last-chance recovery)
-const UP_B_HEIGHT_MULT_NO_JUMPS: f32 = 1.5;
-
-// Previous-frame height per player slot (NaN = not in up special)
-static PREV_Y: [AtomicU32; 8] = [
-    AtomicU32::new(0x7fc00000), AtomicU32::new(0x7fc00000),
-    AtomicU32::new(0x7fc00000), AtomicU32::new(0x7fc00000),
-    AtomicU32::new(0x7fc00000), AtomicU32::new(0x7fc00000),
-    AtomicU32::new(0x7fc00000), AtomicU32::new(0x7fc00000),
-];
-const NAN_BITS: u32 = 0x7fc00000;
-
-unsafe extern "C" fn captain_main(fighter: &mut L2CFighterCommon) {
+unsafe extern "C" fn special_n_main_loop(fighter: &mut L2CFighterCommon) -> L2CValue {
     let boma = fighter.module_accessor;
-    let motion = MotionModule::motion_kind(boma);
+    if CancelModule::is_enable_cancel(boma) {
+        if fighter.sub_wait_ground_check_common(false.into()).get_bool()
+            || fighter.sub_air_check_fall_common().get_bool()
+        {
+            return 1.into();
+        }
+    }
+
+    // Simplified hold check: Special still held between frames 10 and 14 of the fireball motion.
     let frame = MotionModule::frame(boma);
-    let status = StatusModule::status_kind(boma);
-
-    // --- Speed modifiers ---
-    // Only touch motions in the table, and reset to 1.0 when no step matches,
-    // otherwise the last rate would stick.
-    let mut in_table = false;
-    let mut rate = 1.0_f32;
-    for s in STEPS {
-        if motion == Hash40::new(s.motion).hash {
-            in_table = true;
-            if frame >= s.from && frame <= s.to {
-                rate = s.rate;
-            }
-        }
-    }
-    if in_table {
-        MotionModule::set_rate(boma, rate);
-    }
-
-    // --- Extra knockback on bair and Falcon Punch (approximation) ---
-    // Scales the move's power while it is active. Knockback grows with damage,
-    // so it launches farther but also hits harder. 1.0 = unchanged.
-    let is_bair = motion == Hash40::new("attack_air_b").hash;
-    let is_fpunch = motion == Hash40::new("special_n").hash
-        || motion == Hash40::new("special_air_n").hash;
-    let is_fsmash = motion == Hash40::new("attack_s4_s").hash
-        || motion == Hash40::new("attack_s4_hi").hash
-        || motion == Hash40::new("attack_s4_lw").hash;
-    let is_dsmash = motion == Hash40::new("attack_lw4").hash;
-    let is_usmash = motion == Hash40::new("attack_hi4").hash;
-    let is_bthrow = motion == Hash40::new("throw_b").hash;
-    if is_bair {
-        AttackModule::set_power_mul(boma, BAIR_POWER_MUL);
-    } else if is_fpunch {
-        AttackModule::set_power_mul(boma, FPUNCH_POWER_MUL);
-    } else if is_fsmash {
-        AttackModule::set_power_mul(boma, FSMASH_POWER_MUL);
-    } else if is_dsmash {
-        AttackModule::set_power_mul(boma, DSMASH_POWER_MUL);
-    } else if is_usmash {
-        AttackModule::set_power_mul(boma, USMASH_POWER_MUL);
-    } else if is_bthrow {
-        AttackModule::set_power_mul(boma, BTHROW_POWER_MUL);
-    } else {
-        // The multiplier sticks until it is changed, so always put it back to
-        // normal when not in one of the boosted moves. Without this, every
-        // move after a boosted one (like Falcon Punch) kept the boost.
-        AttackModule::set_power_mul(boma, 1.0);
-    }
-
-    // --- Dthrow: no "can't move" ending ---
-    // From DTHROW_CANCEL_FRAME on, you can act (jump, aerial, etc.), so you
-    // can jump and chase with uair.
-    if status == *FIGHTER_STATUS_KIND_THROW
-        && motion == Hash40::new("throw_lw").hash
-        && frame >= DTHROW_CANCEL_FRAME
+    if !is_thunder_motion(fighter)
+        && frame >= 10.0
+        && frame < 14.0
+        && ControlModule::check_button_on(boma, *CONTROL_PAD_BUTTON_SPECIAL)
     {
-        CancelModule::enable_cancel(boma);
+        let motion = if on_ground(fighter) { Hash40::new("special_n_thunder") } else { Hash40::new("special_air_n_thunder") };
+        MotionModule::change_motion_inherit_frame(boma, motion, -1.0, 1.0, 0.0, false, false);
     }
 
-    // --- Falcon Dive height multiplier (emulated, see note above) ---
-    let slot = (WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID) as usize) & 7;
-    if status == *FIGHTER_STATUS_KIND_SPECIAL_HI {
-        let y_now = PostureModule::pos_y(boma);
-        let prev = f32::from_bits(PREV_Y[slot].load(Ordering::Relaxed));
-        if !prev.is_nan() {
-            let dy = y_now - prev;
-            if dy > 0.0 {
-                let jumps_used = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT);
-                let jumps_max = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT_MAX);
-                let mult = if jumps_used >= jumps_max {
-                    UP_B_HEIGHT_MULT_NO_JUMPS
-                } else {
-                    UP_B_HEIGHT_MULT
-                };
-                let up = Vector3f { x: 0.0, y: dy * (mult - 1.0), z: 0.0 };
-                PostureModule::add_pos(boma, &up);
-            }
-        }
-        // Store height after our boost so it isn't counted as natural movement
-        PREV_Y[slot].store(PostureModule::pos_y(boma).to_bits(), Ordering::Relaxed);
-    } else {
-        PREV_Y[slot].store(NAN_BITS, Ordering::Relaxed);
-    }
-
-    // --- Jab 1 / 2 tilt cancel ---
-    let is_jab12 = motion == Hash40::new("attack_11").hash
-        || motion == Hash40::new("attack_12").hash;
-
-    if status == *FIGHTER_STATUS_KIND_ATTACK
-        && is_jab12
-        && frame >= JAB_CANCEL_START
-        && (!JAB_CANCEL_ON_HIT_ONLY
-            || AttackModule::is_infliction_status(boma, *COLLISION_KIND_MASK_HIT))
-    {
-        let cat1 = ControlModule::get_command_flag_cat(boma, 0);
-
-        // Raw input fallback: the command flags are often not set during jab,
-        // so also read the attack button and stick directly.
-        let attack_pressed =
-            ControlModule::check_button_trigger(boma, *CONTROL_PAD_BUTTON_ATTACK);
-        let sx = ControlModule::get_stick_x(boma).abs();
-        let sy = ControlModule::get_stick_y(boma);
-        let raw_s3 = attack_pressed && sx > 0.5 && sx >= sy.abs();
-        let raw_hi3 = attack_pressed && sy > 0.5 && sy > sx;
-        let raw_lw3 = attack_pressed && sy < -0.5 && sy.abs() > sx;
-
-        let next = if cat1 & *FIGHTER_PAD_CMD_CAT1_FLAG_ATTACK_S3 != 0 || raw_s3 {
-            Some(*FIGHTER_STATUS_KIND_ATTACK_S3)
-        } else if cat1 & *FIGHTER_PAD_CMD_CAT1_FLAG_ATTACK_HI3 != 0 || raw_hi3 {
-            Some(*FIGHTER_STATUS_KIND_ATTACK_HI3)
-        } else if cat1 & *FIGHTER_PAD_CMD_CAT1_FLAG_ATTACK_LW3 != 0 || raw_lw3 {
-            Some(*FIGHTER_STATUS_KIND_ATTACK_LW3)
+    if !StatusModule::is_changing(boma) && StatusModule::is_situation_changed(boma) {
+        let thunder = is_thunder_motion(fighter);
+        if on_ground(fighter) {
+            GroundModule::correct(boma, smash::app::GroundCorrectKind(*GROUND_CORRECT_KIND_GROUND));
+            KineticModule::change_kinetic(boma, *FIGHTER_KINETIC_TYPE_GROUND_STOP);
+            let motion = if thunder { Hash40::new("special_n_thunder") } else { Hash40::new("special_n") };
+            MotionModule::change_motion_inherit_frame(boma, motion, -1.0, 1.0, 0.0, false, false);
         } else {
-            None
-        };
-
-        if let Some(s) = next {
-            StatusModule::change_status_request_from_script(boma, s, true);
+            GroundModule::correct(boma, smash::app::GroundCorrectKind(*GROUND_CORRECT_KIND_AIR));
+            KineticModule::change_kinetic(boma, *FIGHTER_KINETIC_TYPE_AIR_STOP);
+            let motion = if thunder { Hash40::new("special_air_n_thunder") } else { Hash40::new("special_air_n") };
+            MotionModule::change_motion_inherit_frame(boma, motion, -1.0, 1.0, 0.0, false, false);
         }
+    }
+
+    if MotionModule::is_end(boma) {
+        if on_ground(fighter) {
+            StatusModule::change_status_request_from_script(boma, *FIGHTER_STATUS_KIND_WAIT, false);
+        } else {
+            StatusModule::change_status_request_from_script(boma, *FIGHTER_STATUS_KIND_FALL, false);
+        }
+    }
+    0.into()
+}
+
+// ---------------- Thunderhand scripts (from HDR) ----------------
+
+unsafe extern "C" fn game_specialnthunder(agent: &mut L2CAgentBase) {
+    let lua_state = agent.lua_state_agent;
+    let boma = agent.boma();
+    frame(lua_state, 17.0);
+    if is_excute(agent) {
+        ATTACK(agent, 0, 0, Hash40::new("top"), 9.0, 68, 55, 0, 65, 5.0, 0.0, 9.0, 8.0, None, None, None, 0.45, 0.5, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 11, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_paralyze"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_MAGIC, *ATTACK_REGION_PUNCH);
+        ATTACK(agent, 1, 0, Hash40::new("top"), 9.0, 68, 55, 0, 65, 3.0, 0.0, 9.0, 2.0, None, None, None, 0.45, 0.5, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 11, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_paralyze"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_MAGIC, *ATTACK_REGION_PUNCH);
+    }
+    frame(lua_state, 21.0);
+    if is_excute(agent) {
+        AttackModule::clear_all(boma);
     }
 }
 
-pub fn install() {
-    // Costumes 24-31 are the Blood Falcon slots, so vanilla Falcon is untouched.
-    Agent::new("captain")
-        .set_costume((24..=31).collect())
-        .on_line(Main, captain_main)
-        .install();
+unsafe extern "C" fn effect_specialnthunder(agent: &mut L2CAgentBase) {
+    let lua_state = agent.lua_state_agent;
+    frame(lua_state, 12.0);
+    if is_excute(agent) {
+        EFFECT(agent, Hash40::new("sys_smash_flash_s"), Hash40::new("top"), 5, 15, 0, 0, 0, 0, 0.9, 0, 0, 0, 0, 0, 0, false);
+    }
+    frame(lua_state, 16.0);
+    if is_excute(agent) {
+        let rx = smash::app::sv_math::rand(Hash40::new("fighter").hash, 50) as f32;
+        let ry = smash::app::sv_math::rand(Hash40::new("stage").hash, 50) as f32;
+        let rz = smash::app::sv_math::rand(Hash40::new("luigi").hash, 50) as f32;
+        let fx = if smash::app::sv_math::rand(Hash40::new("fighter").hash, 1) == 0 { -1.0 } else { 1.0 };
+        let fy = if smash::app::sv_math::rand(Hash40::new("stage").hash, 1) == 0 { -1.0 } else { 1.0 };
+        let fz = if smash::app::sv_math::rand(Hash40::new("luigi").hash, 1) == 0 { -1.0 } else { 1.0 };
+        EFFECT_FOLLOW(agent, Hash40::new("sys_mball_beam"), Hash40::new("top"), 0.0, 9.0, 8.0, 0.0 + (rx * fx), 0, 0, 0.5, true);
+        EFFECT_FOLLOW(agent, Hash40::new("sys_mball_beam"), Hash40::new("top"), 0.0, 9.0, 8.0, 120.0 + (ry * fy), 0, 0, 0.5, true);
+        EFFECT_FOLLOW(agent, Hash40::new("sys_mball_beam"), Hash40::new("top"), 0.0, 9.0, 8.0, 240.0 + (rz * fz), 0, 0, 0.5, true);
+    }
+    frame(lua_state, 17.0);
+    if is_excute(agent) {
+        FLASH(agent, 0, 0.25, 1.0, 0.7);
+        EFFECT_FOLLOW(agent, Hash40::new("sys_hit_elec_s"), Hash40::new("top"), 0.0, 9.0, 8.0, 0, 90, 90, 0.4, true);
+        EFFECT_FOLLOW(agent, Hash40::new("sys_sp_flash"), Hash40::new("top"), 0.0, 9.0, 8.0, 0, 90, 90, 0.5, true);
+        if agent.is_situation(*SITUATION_KIND_GROUND) {
+            EFFECT_FOLLOW(agent, Hash40::new("sys_h_smoke_b"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 0.5, true);
+            LAST_EFFECT_SET_COLOR(agent, 0.2, 0.2, 0.2);
+            LANDING_EFFECT(agent, Hash40::new("sys_atk_smoke"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, true);
+        }
+    }
+    frame(lua_state, 20.0);
+    if is_excute(agent) {
+        COL_NORMAL(agent);
+    }
 }
 
-// Entry point. Without this, Skyline never runs install() and the plugin
-// does nothing.
-#[skyline::main(name = "z_custom_overrides")]
+unsafe extern "C" fn sound_specialnthunder(agent: &mut L2CAgentBase) {
+    let lua_state = agent.lua_state_agent;
+    frame(lua_state, 17.0);
+    if is_excute(agent) {
+        PLAY_SE(agent, Hash40::new("vc_luigi_attack07"));
+        PLAY_SE(agent, Hash40::new("se_common_electric_hit_l"));
+    }
+}
+
+unsafe extern "C" fn expression_specialnthunder(agent: &mut L2CAgentBase) {
+    let lua_state = agent.lua_state_agent;
+    let boma = agent.boma();
+    if is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(lua_state, 17.0);
+    if is_excute(agent) {
+        ControlModule::set_rumble(boma, Hash40::new("rbkind_55_smash"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
+#[skyline::main(name = "luigi_thunderhand")]
 pub fn main() {
-    install();
+    Agent::new("luigi")
+        .status(Main, *FIGHTER_STATUS_KIND_SPECIAL_N, special_n_main)
+        .acmd("game_specialnthunder", game_specialnthunder, Priority::Low)
+        .acmd("game_specialairnthunder", game_specialnthunder, Priority::Low)
+        .acmd("effect_specialnthunder", effect_specialnthunder, Priority::Low)
+        .acmd("effect_specialairnthunder", effect_specialnthunder, Priority::Low)
+        .acmd("sound_specialnthunder", sound_specialnthunder, Priority::Low)
+        .acmd("sound_specialairnthunder", sound_specialnthunder, Priority::Low)
+        .acmd("expression_specialnthunder", expression_specialnthunder, Priority::Low)
+        .acmd("expression_specialairnthunder", expression_specialnthunder, Priority::Low)
+        .install();
 }
