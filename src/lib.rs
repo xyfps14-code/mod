@@ -2,6 +2,7 @@
 #![allow(non_snake_case)]
 
 use smash::app::lua_bind::*;
+use smash::app::ArticleOperationTarget;
 use smash::app::sv_animcmd::{frame, wait};
 use smash::lib::lua_const::*;
 use smash::lua2cpp::L2CAgentBase;
@@ -21,13 +22,7 @@ const END_FRAME: f32 = 21.0;
 const HOLD_START: i32 = 10;
 const HOLD_END: i32 = 14;
 
-#[acmd_script(
-    agent = "luigi",
-    scripts = ["game_specialn", "game_specialairn"],
-    category = ACMD_GAME,
-    low_priority
-)]
-unsafe fn luigi_thunderhand_game(fighter: &mut L2CAgentBase) {
+unsafe extern "C" fn luigi_thunderhand_game(fighter: &mut L2CAgentBase) {
     let lua_state = fighter.lua_state_agent;
     let boma = fighter.module_accessor;
 
@@ -88,5 +83,8 @@ unsafe fn luigi_thunderhand_game(fighter: &mut L2CAgentBase) {
 
 #[skyline::main(name = "z_custom_overrides")]
 pub fn main() {
-    smashline::install_acmd_scripts!(luigi_thunderhand_game);
+    Agent::new("luigi")
+        .acmd("game_specialn", luigi_thunderhand_game, Priority::Low)
+        .acmd("game_specialairn", luigi_thunderhand_game, Priority::Low)
+        .install();
 }
