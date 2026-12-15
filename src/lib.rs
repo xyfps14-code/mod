@@ -35,10 +35,32 @@ const HOLD_START_FRAME: f32 = 6.0;
 // How many frames you must hold, after the pause, for the chop to come out
 const HOLD_FRAMES: u32 = 12;
 
+// ---- NORMAL (TAP) FORWARD AIR VALUES ----
+// These are currently VANILLA Luigi's forward air (SmashWiki). If you play
+// TR4SH Rebuffed Luigi, replace them with Rebuffed's forward air values so a
+// tap plays exactly like it does in Rebuffed. This plugin replaces the whole
+// forward air hitbox script, so these numbers ARE the tap forward air.
+const TAP_DAMAGE: f32 = 8.0;
+const TAP_ANGLE: u64 = 361;
+const TAP_KBG: i32 = 80;
+const TAP_BKB: i32 = 30;
+const TAP_SIZE_ARM: f32 = 5.6;      // hitbox on the arm
+const TAP_SIZE_SHOULDER: f32 = 3.84; // hitbox on the shoulder
+const HIT_START_FRAME: f32 = 7.0;    // first hitbox frame
+const HIT_END_FRAME: i32 = 11;       // hitboxes are cleared on this frame
+const AUTOCANCEL_ON_FRAME: f32 = 2.0;  // landing lag starts (initial autocancel ends)
+const AUTOCANCEL_OFF_FRAME: f32 = 21.0; // autocancel returns
+
+// false = only a HELD forward air spikes (280 angle + landing sound). Hold the input
+//         past HOLD_START_FRAME of the swing, then keep holding for HOLD_FRAMES. A
+//         tap is the normal forward air (the TAP_* values below).
+// true  = every forward air spikes, tap or hold (useful for testing the spike).
+const ALWAYS_SPIKE: bool = false;
+
 // Chop hitbox. Angle is relative to the way Luigi faces:
-// 270 = straight down, 360 = straight forward, 315 = halfway (down-forward).
+// 270 = straight down, 360 = straight forward. 280 = spike, same as the Dr. Mario forward air.
 const CHOP_DAMAGE: f32 = 12.0;
-const CHOP_ANGLE: u64 = 315;
+const CHOP_ANGLE: u64 = 280;
 const CHOP_KBG: i32 = 70;
 const CHOP_BKB: i32 = 35;
 
@@ -76,7 +98,12 @@ unsafe extern "C" fn luigi_fair_hold(fighter: &mut L2CFighterCommon) {
     }
 
     let frame = MotionModule::frame(boma);
-    let held = ControlModule::check_button_on(boma, *CONTROL_PAD_BUTTON_ATTACK);
+    // Held = Attack button down, OR the C-stick still pushed out (if you do
+    // aerials with the C-stick, the Attack button is never held).
+    let cx = ControlModule::get_sub_stick_x(boma);
+    let cy = ControlModule::get_sub_stick_y(boma);
+    let cstick_held = (cx * cx + cy * cy) > 0.25; // stick pushed past about half
+    let held = ControlModule::check_button_on(boma, *CONTROL_PAD_BUTTON_ATTACK) || cstick_held;
 
     match HOLD_STATE[slot].load(Ordering::Relaxed) {
         0 => {
@@ -115,7 +142,7 @@ unsafe extern "C" fn luigi_fair_hold(fighter: &mut L2CFighterCommon) {
 // Plays the landing sound once, if the chop has connected
 unsafe fn try_chop_sound(agent: &mut L2CAgentBase) {
     let slot = slot_of(agent.module_accessor);
-    if HOLD_CHOP[slot].load(Ordering::Relaxed) != 0
+    if (ALWAYS_SPIKE || HOLD_CHOP[slot].load(Ordering::Relaxed) != 0)
         && HIT_SFX_DONE[slot].load(Ordering::Relaxed) == 0
         && AttackModule::is_infliction_status(agent.module_accessor, *COLLISION_KIND_MASK_HIT)
     {
@@ -126,38 +153,39 @@ unsafe fn try_chop_sound(agent: &mut L2CAgentBase) {
 
 unsafe extern "C" fn luigi_game_attackairf(agent: &mut L2CAgentBase) {
     // Autocancel: initial 1 frame, returns on frame 21 (Luigi vanilla)
-    frame(agent.lua_state_agent, 2.0);
+    frame(agent.lua_state_agent, AUTOCANCEL_ON_FRAME);
     if macros::is_excute(agent) {
         WorkModule::on_flag(agent.module_accessor, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
     }
 
     // Hitboxes frames 7-10
-    frame(agent.lua_state_agent, 7.0);
+    frame(agent.lua_state_agent, HIT_START_FRAME);
     if macros::is_excute(agent) {
         let slot = slot_of(agent.module_accessor);
-        if HOLD_CHOP[slot].load(Ordering::Relaxed) != 0 {
-            // Held: downward chop
+        if ALWAYS_SPIKE || HOLD_CHOP[slot].load(Ordering::Relaxed) != 0 {
+            // Spike: downward chop
             macros::ATTACK(agent, 0, 0, Hash40::new("arml"), CHOP_DAMAGE, CHOP_ANGLE, CHOP_KBG, 0, CHOP_BKB, 5.6, 3.4, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_PUNCH, *ATTACK_REGION_PUNCH);
             macros::ATTACK(agent, 1, 0, Hash40::new("shoulderl"), CHOP_DAMAGE, CHOP_ANGLE, CHOP_KBG, 0, CHOP_BKB, 3.84, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_PUNCH, *ATTACK_REGION_PUNCH);
         } else {
             // Tapped or released early: vanilla forward air
-            macros::ATTACK(agent, 0, 0, Hash40::new("arml"), 8.0, 361, 80, 0, 30, 5.6, 3.4, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_PUNCH, *ATTACK_REGION_PUNCH);
-            macros::ATTACK(agent, 1, 0, Hash40::new("shoulderl"), 8.0, 361, 80, 0, 30, 3.84, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_PUNCH, *ATTACK_REGION_PUNCH);
+            macros::ATTACK(agent, 0, 0, Hash40::new("arml"), TAP_DAMAGE, TAP_ANGLE, TAP_KBG, 0, TAP_BKB, TAP_SIZE_ARM, 3.4, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_PUNCH, *ATTACK_REGION_PUNCH);
+            macros::ATTACK(agent, 1, 0, Hash40::new("shoulderl"), TAP_DAMAGE, TAP_ANGLE, TAP_KBG, 0, TAP_BKB, TAP_SIZE_SHOULDER, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_PUNCH, *ATTACK_REGION_PUNCH);
         }
     }
 
-    // Frames 8-16: end the hitboxes on frame 11 and check for the landing sound
-    for f in 8..=16 {
+    // After the hitboxes start: end them on HIT_END_FRAME and check for the landing sound
+    let first = HIT_START_FRAME as i32 + 1;
+    for f in first..=(first + 8) {
         frame(agent.lua_state_agent, f as f32);
         if macros::is_excute(agent) {
-            if f == 11 {
+            if f == HIT_END_FRAME {
                 AttackModule::clear_all(agent.module_accessor);
             }
             try_chop_sound(agent);
         }
     }
 
-    frame(agent.lua_state_agent, 21.0);
+    frame(agent.lua_state_agent, AUTOCANCEL_OFF_FRAME);
     if macros::is_excute(agent) {
         WorkModule::off_flag(agent.module_accessor, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
     }
