@@ -21,8 +21,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 // ==========================================
 // LUIGI - HOLD FORWARD AIR (separate plugin from the fireball one)
 //
-// Tap Attack  = normal forward air (vanilla Luigi data from SmashWiki: hitboxes
-//               on frames 7-10, 8%, angle 361, BKB 30, KBG 80).
+// Tap Attack  = normal forward air (TR4SH Rebuffed Luigi values: 7%, angle 55,
+//               BKB 40, KBG 64, hitboxes on frames 7-11).
 // Hold Attack = Luigi pulls his arm back (the swing freezes just before the
 //               hitbox). Keep holding for HOLD_FRAMES and he finishes the move
 //               as a downward chop that sends diagonally down-forward, and the
@@ -35,21 +35,22 @@ const HOLD_START_FRAME: f32 = 6.0;
 // How many frames you must hold, after the pause, for the chop to come out
 const HOLD_FRAMES: u32 = 12;
 
-// ---- NORMAL (TAP) FORWARD AIR VALUES ----
-// These are currently VANILLA Luigi's forward air (SmashWiki). If you play
-// TR4SH Rebuffed Luigi, replace them with Rebuffed's forward air values so a
-// tap plays exactly like it does in Rebuffed. This plugin replaces the whole
-// forward air hitbox script, so these numbers ARE the tap forward air.
-const TAP_DAMAGE: f32 = 8.0;
-const TAP_ANGLE: u64 = 361;
-const TAP_KBG: i32 = 80;
-const TAP_BKB: i32 = 30;
+// ---- NORMAL (TAP) FORWARD AIR VALUES: TR4SH Rebuffed Luigi ----
+// From the Rebuffed changelog: damage 8% > 7%, angle Sakurai > 55, KBG 80 > 64,
+// BKB 30 > 40, hitbox duration +1 frame, autocancel and cancellable on frame 20.
+// (The "+1 hitstun frame" is not included; it isn't a hitbox number I can set here.)
+// This plugin replaces the whole forward air hitbox script, so these numbers
+// ARE the tap forward air.
+const TAP_DAMAGE: f32 = 7.0;
+const TAP_ANGLE: u64 = 55;
+const TAP_KBG: i32 = 64;
+const TAP_BKB: i32 = 40;
 const TAP_SIZE_ARM: f32 = 5.6;      // hitbox on the arm
 const TAP_SIZE_SHOULDER: f32 = 3.84; // hitbox on the shoulder
 const HIT_START_FRAME: f32 = 7.0;    // first hitbox frame
-const HIT_END_FRAME: i32 = 11;       // hitboxes are cleared on this frame
+const HIT_END_FRAME: i32 = 12;       // hitboxes cleared on this frame (vanilla 11, +1 frame in Rebuffed)
 const AUTOCANCEL_ON_FRAME: f32 = 2.0;  // landing lag starts (initial autocancel ends)
-const AUTOCANCEL_OFF_FRAME: f32 = 21.0; // autocancel returns
+const AUTOCANCEL_OFF_FRAME: f32 = 20.0; // autocancel returns and the move becomes cancellable (Rebuffed: 20)
 
 // false = only a HELD forward air spikes (280 angle + landing sound). Hold the input
 //         past HOLD_START_FRAME of the swing, then keep holding for HOLD_FRAMES. A
@@ -76,6 +77,13 @@ static HOLD_STATE: [AtomicU32; 8] = [ZERO; 8];
 static HOLD_COUNT: [AtomicU32; 8] = [ZERO; 8];
 static HOLD_CHOP: [AtomicU32; 8] = [ZERO; 8];
 static HIT_SFX_DONE: [AtomicU32; 8] = [ZERO; 8];
+
+// True if the C-stick is pushed out past about half
+unsafe fn cstick_pushed(boma: *mut BattleObjectModuleAccessor) -> bool {
+    let cx = ControlModule::get_sub_stick_x(boma);
+    let cy = ControlModule::get_sub_stick_y(boma);
+    (cx * cx + cy * cy) > 0.25
+}
 
 unsafe fn slot_of(boma: *mut BattleObjectModuleAccessor) -> usize {
     (WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID) as usize) & 7
@@ -162,7 +170,15 @@ unsafe extern "C" fn luigi_game_attackairf(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, HIT_START_FRAME);
     if macros::is_excute(agent) {
         let slot = slot_of(agent.module_accessor);
-        if ALWAYS_SPIKE || HOLD_CHOP[slot].load(Ordering::Relaxed) != 0 {
+        // Decide here, in the hitbox script, by reading the input directly: if the
+        // attack button (or C-stick) is still held when the hitbox is due, spike.
+        // The pause in the frame callback just makes this the deliberate hold.
+        let held_now = ControlModule::check_button_on(agent.module_accessor, *CONTROL_PAD_BUTTON_ATTACK)
+            || cstick_pushed(agent.module_accessor);
+        if ALWAYS_SPIKE || held_now {
+            HOLD_CHOP[slot].store(1, Ordering::Relaxed);
+        }
+        if HOLD_CHOP[slot].load(Ordering::Relaxed) != 0 {
             // Spike: downward chop
             macros::ATTACK(agent, 0, 0, Hash40::new("arml"), CHOP_DAMAGE, CHOP_ANGLE, CHOP_KBG, 0, CHOP_BKB, 5.6, 3.4, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_PUNCH, *ATTACK_REGION_PUNCH);
             macros::ATTACK(agent, 1, 0, Hash40::new("shoulderl"), CHOP_DAMAGE, CHOP_ANGLE, CHOP_KBG, 0, CHOP_BKB, 3.84, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_PUNCH, *ATTACK_REGION_PUNCH);
@@ -188,6 +204,7 @@ unsafe extern "C" fn luigi_game_attackairf(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, AUTOCANCEL_OFF_FRAME);
     if macros::is_excute(agent) {
         WorkModule::off_flag(agent.module_accessor, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
+        CancelModule::enable_cancel(agent.module_accessor);
     }
 }
 
