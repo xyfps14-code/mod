@@ -5,14 +5,15 @@
 //   RATES   - speeds up animations (faster startup, less ending lag)
 //   POWERS  - scales a move's damage/knockback (more kill power, or less push for combos)
 //   CANCELS - lets a move be cancelled into anything (on hit, or any time)
-// plus: jab -> tilt cancels, a higher/faster up special, and a jump-out for the air
-// down special.
+// plus: jab -> tilt cancels, a higher/faster up special, and jump-outs for the air
+// side special and air down special.
 //
 // Every move and number is in a table near the top so you can tune it in training mode.
 // ALL frame numbers below are GUESSES (I can't read his hitbox timing). If a move's
 // hitboxes get cut short, raise the "from" frame; if a cancel feels too late, lower it.
 //
-// Motion names were checked against Shadow's own motion_list.bin.
+// Motion names were checked against Shadow's own motion_list.bin, except the two
+// air special_start names marked (guess).
 
 use smash::app::lua_bind::*;
 use smash::lib::lua_const::*;
@@ -26,12 +27,12 @@ const END: f32 = 999.0;
 // ------------------------------------------------------------------------------
 // SWITCHES: turn a feature off (false) to find out which one is causing a problem.
 // ------------------------------------------------------------------------------
-const ENABLE_RATES: bool = true;      // speed changes (less endlag, faster nair, up special speed)
+const ENABLE_RATES: bool = true;      // speed changes (less endlag, faster startup, up special speed)
 const ENABLE_POWERS: bool = true;     // kill power / juggle multipliers
 const ENABLE_CANCELS: bool = true;    // cancel windows
 const ENABLE_JAB_CANCEL: bool = true; // jab -> tilt
 const ENABLE_AIR_LW_JUMP: bool = true; // jump out of air down special
-const ENABLE_AIR_S_JUMP: bool = true;  // jump out of air side special on hit
+const ENABLE_AIR_S_JUMP: bool = true;  // jump out of air side special (any time, not only on hit)
 const ENABLE_UP_B: bool = true;       // up special height
 // Only apply to Shadow's costume slots. Set false to apply to every Wolf (including vanilla).
 const ONLY_SHADOW_SLOTS: bool = true;
@@ -41,6 +42,7 @@ const SHADOW_LAST_SLOT: i32 = 127;
 // ------------------------------------------------------------------------------
 // RATES: motion, from frame, to frame, animation speed (1.0 = normal)
 // Later entries win over earlier ones when ranges overlap.
+// A move with no entry here is never touched. Utilt and dtilt have no entries on purpose.
 // ------------------------------------------------------------------------------
 struct Rate {
     motion: &'static str,
@@ -61,11 +63,6 @@ const RATES: &[Rate] = &[
     Rate { motion: "attack_s3_hi", from: 18.0, to: END, rate: 1.5 },
     Rate { motion: "attack_s3_lw", from: 30.0, to: END, rate: 1.5 },
     Rate { motion: "attack_s3_s2", from: 24.0, to: END, rate: 1.5 },
-    // --- Utilt / dtilt (+ dtilt follow-ups) ---
-    Rate { motion: "attack_hi3",    from: 15.0, to: END, rate: 1.5 },
-    Rate { motion: "attack_lw3",    from: 26.0, to: END, rate: 1.5 },
-    Rate { motion: "attack_lw3_s2", from: 28.0, to: END, rate: 1.5 },
-    Rate { motion: "attack_lw3_s3", from: 28.0, to: END, rate: 1.5 },
     // --- Smashes ---
     Rate { motion: "attack_s4_s",  from: 34.0, to: END, rate: 1.6 },
     Rate { motion: "attack_s4_hi", from: 34.0, to: END, rate: 1.6 },
@@ -77,18 +74,20 @@ const RATES: &[Rate] = &[
     // Nair comes out faster (frames 1-14), then a quicker ending
     Rate { motion: "attack_air_n",  from: 1.0,  to: 14.0, rate: 1.5 },
     Rate { motion: "attack_air_n",  from: 15.0, to: END,  rate: 1.4 },
-    Rate { motion: "attack_air_f",  from: 1.0,  to: 12.0, rate: 1.4 }, // fair comes out faster
+    // Fair: a bit faster startup, quicker ending
+    Rate { motion: "attack_air_f",  from: 1.0,  to: 12.0, rate: 1.6 },
     Rate { motion: "attack_air_f",  from: 20.0, to: END,  rate: 1.4 },
     Rate { motion: "attack_air_b",  from: 28.0, to: END,  rate: 1.4 },
+    // Uair: a bit faster startup, quicker ending
+    Rate { motion: "attack_air_hi", from: 1.0,  to: 10.0, rate: 1.3 },
     Rate { motion: "attack_air_hi", from: 26.0, to: END,  rate: 1.4 },
     Rate { motion: "attack_air_lw", from: 1.0,  to: 18.0, rate: 1.7 }, // dair comes out much faster
     Rate { motion: "attack_air_lw", from: 32.0, to: END,  rate: 1.4 },
     // --- Throws: shorter endings ---
     Rate { motion: "throw_f", from: 20.0, to: END, rate: 1.3 },
     Rate { motion: "throw_b", from: 20.0, to: END, rate: 1.3 },
-    // Uthrow (100 frames) and dthrow (61 frames): no ending lag. GUESSED frames: set
-    // "from" to just after the opponent is released.
-    Rate { motion: "throw_hi", from: 40.0, to: END, rate: 4.0 },
+    // Dthrow (61 frames): no ending lag. GUESSED frame: set "from" to just after release.
+    // Uthrow has no speed change now (it's kill power only, see POWERS).
     Rate { motion: "throw_lw", from: 30.0, to: END, rate: 4.0 },
     // --- Neutral special: thrown a bit more often, but not spammy (modest speed-up) ---
     Rate { motion: "special_n",           from: 20.0, to: END, rate: 1.3 },
@@ -103,6 +102,9 @@ const RATES: &[Rate] = &[
     // --- Down special, grounded: way less ending lag ---
     Rate { motion: "special_lw_end",   from: 1.0, to: END, rate: 2.5 },
     Rate { motion: "special_lw_end_l", from: 1.0, to: END, rate: 2.5 },
+    // --- Down special, air: way less startup delay ---
+    Rate { motion: "special_air_lw_start",   from: 1.0, to: END, rate: 3.0 },
+    Rate { motion: "special_air_lw_start_l", from: 1.0, to: END, rate: 3.0 },
     // --- Up special: faster ---
     Rate { motion: "special_hi_hold",     from: 1.0, to: END, rate: 1.3 },
     Rate { motion: "special_hi_hold_air", from: 1.0, to: END, rate: 1.3 },
@@ -122,8 +124,8 @@ const POWERS: &[(&str, f32)] = &[
     ("attack_s4_s", 1.35), ("attack_s4_hi", 1.35), ("attack_s4_lw", 1.35), // fsmash
     ("throw_f", 1.40),                                           // fthrow (may be ignored by throws)
     ("throw_b", 1.50),                                           // bthrow (may be ignored by throws)
-    ("attack_air_lw", 1.50),                                     // dair: send down harder / kill at ledge
-    ("attack_air_hi", 1.15),                                     // uair
+    ("throw_hi", 1.50),                                          // uthrow: kills better at high percents
+    ("attack_air_lw", 1.80),                                     // dair: hits harder
     // Ground side special: hold chain kills harder (target ~90%)
     ("special_s_start", 1.45), ("special_s_hold", 1.45), ("special_s_spin", 1.45),
     // Air side special: better kill power
@@ -132,14 +134,15 @@ const POWERS: &[(&str, f32)] = &[
     ("special_lw_start", 1.35), ("special_lw_loop", 1.35), ("special_lw_hit", 1.35), ("special_lw_end", 1.35),
     ("special_lw_start_l", 1.35), ("special_lw_loop_l", 1.35), ("special_lw_hit_l", 1.35), ("special_lw_end_l", 1.35),
     // Combo / juggle moves: LESS push so they link into each other
-    ("attack_air_n", 0.80),   // nair juggles into dair instead of pushing out
-    ("attack_air_f", 0.85),   // fair into fair / nair / dair
+    ("attack_air_n", 0.75),   // nair combos cleaner with itself and into dair
+    ("attack_air_f", 0.80),   // fair into fair / nair / dair
     ("attack_air_b", 0.85),   // two backairs in a row
+    ("attack_air_hi", 0.95),  // uair juggles better
 ];
 
 // ------------------------------------------------------------------------------
 // CANCELS: motion, first frame the move can be cancelled into anything,
-// whether it needs to have hit first.
+// whether it needs to have hit first. Utilt and dtilt have no entries on purpose.
 // ------------------------------------------------------------------------------
 struct Cancel {
     motion: &'static str,
@@ -148,16 +151,11 @@ struct Cancel {
 }
 
 const CANCELS: &[Cancel] = &[
-    // Utilt / dtilt: do anything out of them (also on whiff)
-    Cancel { motion: "attack_hi3",    from: 6.0, on_hit_only: false },
-    Cancel { motion: "attack_lw3",    from: 8.0, on_hit_only: false },
-    Cancel { motion: "attack_lw3_s2", from: 8.0, on_hit_only: false },
-    Cancel { motion: "attack_lw3_s3", from: 8.0, on_hit_only: false },
-    // Aerials: combo into each other on hit (nair -> dair, fair -> fair/nair/dair, bair x2)
-    Cancel { motion: "attack_air_n",  from: 12.0, on_hit_only: true },
-    Cancel { motion: "attack_air_f",  from: 16.0, on_hit_only: true },
+    // Aerials: combo into each other on hit (nair -> nair/dair, fair -> fair/nair/dair, bair x2)
+    Cancel { motion: "attack_air_n",  from: 10.0, on_hit_only: true },
+    Cancel { motion: "attack_air_f",  from: 14.0, on_hit_only: true },
     Cancel { motion: "attack_air_b",  from: 16.0, on_hit_only: true },
-    Cancel { motion: "attack_air_hi", from: 18.0, on_hit_only: true }, // uair juggles
+    Cancel { motion: "attack_air_hi", from: 14.0, on_hit_only: true }, // uair juggles
     // Usmash / dsmash: no ending lag
     Cancel { motion: "attack_hi4", from: 40.0, on_hit_only: false },
     Cancel { motion: "attack_lw4", from: 36.0, on_hit_only: false },
@@ -172,9 +170,9 @@ const CANCELS: &[Cancel] = &[
 ];
 
 // ------------------------------------------------------------------------------
-// Jab 1/2/3 -> tilt cancels
+// Jab 1/2/3 -> tilt cancels (whiff or hit)
 // ------------------------------------------------------------------------------
-const JAB_CANCEL_START: f32 = 5.0;
+const JAB_CANCEL_START: f32 = 4.0;
 const JAB_CANCEL_ON_HIT_ONLY: bool = false; // true = only after the jab connects
 
 // ------------------------------------------------------------------------------
@@ -187,7 +185,8 @@ const NAN_BITS: u32 = 0x7fc00000;
 const NAN_INIT: AtomicU32 = AtomicU32::new(NAN_BITS);
 const ZERO: AtomicU32 = AtomicU32::new(0);
 static PREV_Y: [AtomicU32; 8] = [NAN_INIT; 8];
-static BOOSTED: [AtomicU32; 8] = [ZERO; 8]; // 1 if power mul was raised/lowered last frame
+static BOOSTED: [AtomicU32; 8] = [ZERO; 8]; // 1 if we changed the power mul last frame
+static RATED: [AtomicU32; 8] = [ZERO; 8];   // 1 if we changed the animation speed last frame
 
 unsafe extern "C" fn shadow_main(fighter: &mut L2CFighterCommon) {
     let boma = fighter.module_accessor;
@@ -208,18 +207,27 @@ unsafe extern "C" fn shadow_main(fighter: &mut L2CFighterCommon) {
     let is = |name: &str| motion == Hash40::new(name).hash;
 
     // --- Animation speed (faster startup / less ending lag) ---
-    let mut in_table = false;
-    let mut rate = 1.0_f32;
+    // Only touches the speed inside a listed range. Outside it, the speed is put back
+    // to 1.0 ONCE (and only if we changed it), so his own speed changes aren't overwritten.
+    let mut rate: Option<f32> = None;
     for r in RATES.iter() {
-        if is(r.motion) {
-            in_table = true;
-            if frame >= r.from && frame <= r.to {
-                rate = r.rate;
-            }
+        if is(r.motion) && frame >= r.from && frame <= r.to {
+            rate = Some(r.rate);
         }
     }
-    if ENABLE_RATES && in_table {
-        MotionModule::set_rate(boma, rate);
+    if ENABLE_RATES {
+        match rate {
+            Some(v) => {
+                MotionModule::set_rate(boma, v);
+                RATED[slot].store(1, Ordering::Relaxed);
+            }
+            None => {
+                if RATED[slot].load(Ordering::Relaxed) != 0 {
+                    MotionModule::set_rate(boma, 1.0);
+                    RATED[slot].store(0, Ordering::Relaxed);
+                }
+            }
+        }
     }
 
     // --- Power multipliers (kill power / combo push) ---
@@ -295,9 +303,11 @@ unsafe extern "C" fn shadow_main(fighter: &mut L2CFighterCommon) {
         }
     }
 
-    // --- Air side special: jump out of it after it hits ---
-    let is_air_s = is("special_air_s") || is("special_air_s_end") || is("special_air_s_end_loop");
-    if ENABLE_AIR_S_JUMP && is_air_s && hit {
+    // --- Air side special: jump out of it any time during the move (hit or not) ---
+    // "special_air_s_start" is a (guess) at the name of the 14-frame air start.
+    let is_air_s = is("special_air_s_start") || is("special_air_s")
+        || is("special_air_s_end") || is("special_air_s_end_loop");
+    if ENABLE_AIR_S_JUMP && is_air_s {
         let jumps_used = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT);
         let jumps_max = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT_MAX);
         if ControlModule::check_button_trigger(boma, *CONTROL_PAD_BUTTON_JUMP) && jumps_used < jumps_max {
