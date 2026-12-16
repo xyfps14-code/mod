@@ -8,20 +8,25 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Prebuilt image that already has the Skyline Rust toolchain installed,
-    # so the build never has to run `cargo skyline update-std`.
-    container:
-      image: jugeeya/cargo-skyline:3.2.0-dkp
 
     steps:
       - name: Check out the repo
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
+      # The build runs inside a prebuilt image that already has the Skyline Rust
+      # toolchain, so it never has to run `cargo skyline update-std`.
+      # It is run with `docker run` (not as a job container) so the checkout and
+      # upload actions run on the normal runner and don't depend on the old image.
       - name: Build
-        run: cargo skyline build --release
+        run: |
+          docker run --rm \
+            -v "$PWD":/work -w /work \
+            jugeeya/cargo-skyline:3.2.0-dkp \
+            cargo skyline build --release
 
       - name: Upload the plugin
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: plugin
           path: target/aarch64-skyline-switch/release/*.nro
+          if-no-files-found: error
