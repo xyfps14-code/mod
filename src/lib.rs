@@ -24,6 +24,20 @@ use std::sync::atomic::{AtomicU32, Ordering};
 const END: f32 = 999.0;
 
 // ------------------------------------------------------------------------------
+// SWITCHES: turn a feature off (false) to find out which one is causing a problem.
+// ------------------------------------------------------------------------------
+const ENABLE_RATES: bool = true;      // speed changes (less endlag, faster nair, up special speed)
+const ENABLE_POWERS: bool = true;     // kill power / juggle multipliers
+const ENABLE_CANCELS: bool = true;    // cancel windows
+const ENABLE_JAB_CANCEL: bool = true; // jab -> tilt
+const ENABLE_AIR_LW_JUMP: bool = true; // jump out of air down special
+const ENABLE_UP_B: bool = true;       // up special height
+// Only apply to Shadow's costume slots. Set false to apply to every Wolf (including vanilla).
+const ONLY_SHADOW_SLOTS: bool = true;
+const SHADOW_FIRST_SLOT: i32 = 120;
+const SHADOW_LAST_SLOT: i32 = 127;
+
+// ------------------------------------------------------------------------------
 // RATES: motion, from frame, to frame, animation speed (1.0 = normal)
 // Later entries win over earlier ones when ranges overlap.
 // ------------------------------------------------------------------------------
@@ -162,6 +176,16 @@ static BOOSTED: [AtomicU32; 8] = [ZERO; 8]; // 1 if power mul was raised/lowered
 
 unsafe extern "C" fn shadow_main(fighter: &mut L2CFighterCommon) {
     let boma = fighter.module_accessor;
+
+    // Only act on Shadow's costume slots. Done here instead of registering a
+    // costume-filtered agent, so this plugin never overlaps his own registration.
+    if ONLY_SHADOW_SLOTS {
+        let color = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_COLOR);
+        if color < SHADOW_FIRST_SLOT || color > SHADOW_LAST_SLOT {
+            return;
+        }
+    }
+
     let motion = MotionModule::motion_kind(boma);
     let frame = MotionModule::frame(boma);
     let status = StatusModule::status_kind(boma);
@@ -179,7 +203,7 @@ unsafe extern "C" fn shadow_main(fighter: &mut L2CFighterCommon) {
             }
         }
     }
-    if in_table {
+    if ENABLE_RATES && in_table {
         MotionModule::set_rate(boma, rate);
     }
 
@@ -191,7 +215,7 @@ unsafe extern "C" fn shadow_main(fighter: &mut L2CFighterCommon) {
             mul = Some(*v);
         }
     }
-    match mul {
+    match if ENABLE_POWERS { mul } else { None } {
         Some(v) => {
             AttackModule::set_power_mul(boma, v);
             BOOSTED[slot].store(1, Ordering::Relaxed);
@@ -207,14 +231,15 @@ unsafe extern "C" fn shadow_main(fighter: &mut L2CFighterCommon) {
     // --- Cancels (act out of the move) ---
     let hit = AttackModule::is_infliction_status(boma, *COLLISION_KIND_MASK_HIT);
     for c in CANCELS.iter() {
-        if is(c.motion) && frame >= c.from && (!c.on_hit_only || hit) {
+        if ENABLE_CANCELS && is(c.motion) && frame >= c.from && (!c.on_hit_only || hit) {
             CancelModule::enable_cancel(boma);
         }
     }
 
     // --- Jab 1 / 2 / 3 -> tilts ---
     let is_jab = is("attack_11") || is("attack_12") || is("attack_13");
-    if status == *FIGHTER_STATUS_KIND_ATTACK
+    if ENABLE_JAB_CANCEL
+        && status == *FIGHTER_STATUS_KIND_ATTACK
         && is_jab
         && frame >= JAB_CANCEL_START
         && (!JAB_CANCEL_ON_HIT_ONLY || hit)
@@ -247,7 +272,7 @@ unsafe extern "C" fn shadow_main(fighter: &mut L2CFighterCommon) {
         || is("special_air_lw_hit") || is("special_air_lw_end")
         || is("special_air_lw_start_l") || is("special_air_lw_loop_l")
         || is("special_air_lw_hit_l") || is("special_air_lw_end_l");
-    if is_air_lw {
+    if ENABLE_AIR_LW_JUMP && is_air_lw {
         let jumps_used = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT);
         let jumps_max = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT_MAX);
         if ControlModule::check_button_trigger(boma, *CONTROL_PAD_BUTTON_JUMP) && jumps_used < jumps_max {
@@ -256,7 +281,7 @@ unsafe extern "C" fn shadow_main(fighter: &mut L2CFighterCommon) {
     }
 
     // --- Up special height multiplier (emulated) ---
-    if status == *FIGHTER_STATUS_KIND_SPECIAL_HI {
+    if ENABLE_UP_B && status == *FIGHTER_STATUS_KIND_SPECIAL_HI {
         let y_now = PostureModule::pos_y(boma);
         let prev = f32::from_bits(PREV_Y[slot].load(Ordering::Relaxed));
         if !prev.is_nan() {
@@ -274,9 +299,8 @@ unsafe extern "C" fn shadow_main(fighter: &mut L2CFighterCommon) {
 }
 
 pub fn install() {
-    // Costumes 120-127 are Shadow's slots (Wolf), so vanilla Wolf is untouched.
+    // No costume filter here: the callback checks Shadow's slots itself (see ONLY_SHADOW_SLOTS).
     Agent::new("wolf")
-        .set_costume((120..=127).collect())
         .on_line(Main, shadow_main)
         .install();
 }
