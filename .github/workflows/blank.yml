@@ -1,35 +1,27 @@
-name: Build NRO
+name: Build plugin
 
 on:
   push:
+  pull_request:
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    # Prebuilt image that already has the Skyline Rust toolchain installed,
+    # so the build never has to run `cargo skyline update-std`.
+    container:
+      image: jugeeya/cargo-skyline:3.2.0-dkp
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out the repo
+        uses: actions/checkout@v3
 
-      - uses: dtolnay/rust-toolchain@nightly
+      - name: Build
+        run: cargo skyline build --release
 
-      - uses: Swatinem/rust-cache@v2
+      - name: Upload the plugin
+        uses: actions/upload-artifact@v3
         with:
-          prefix-key: "plugin"
-
-      - name: Install cargo-skyline
-        run: cargo install --git https://github.com/jam1garner/cargo-skyline cargo-skyline
-
-      - name: Install Skyline toolchain
-        run: cargo-skyline skyline update-std
-
-      - name: Build plugin
-        env:
-          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-          GIT_TERMINAL_PROMPT: "0"
-        run: cargo-skyline skyline build --release
-
-      - name: Upload plugin
-        uses: actions/upload-artifact@v4
-        with:
-          name: z_custom_overrides
+          name: plugin
           path: target/aarch64-skyline-switch/release/*.nro
