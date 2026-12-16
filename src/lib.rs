@@ -31,6 +31,7 @@ const ENABLE_POWERS: bool = true;     // kill power / juggle multipliers
 const ENABLE_CANCELS: bool = true;    // cancel windows
 const ENABLE_JAB_CANCEL: bool = true; // jab -> tilt
 const ENABLE_AIR_LW_JUMP: bool = true; // jump out of air down special
+const ENABLE_AIR_S_JUMP: bool = true;  // jump out of air side special on hit
 const ENABLE_UP_B: bool = true;       // up special height
 // Only apply to Shadow's costume slots. Set false to apply to every Wolf (including vanilla).
 const ONLY_SHADOW_SLOTS: bool = true;
@@ -76,13 +77,24 @@ const RATES: &[Rate] = &[
     // Nair comes out faster (frames 1-14), then a quicker ending
     Rate { motion: "attack_air_n",  from: 1.0,  to: 14.0, rate: 1.5 },
     Rate { motion: "attack_air_n",  from: 15.0, to: END,  rate: 1.4 },
+    Rate { motion: "attack_air_f",  from: 1.0,  to: 12.0, rate: 1.4 }, // fair comes out faster
     Rate { motion: "attack_air_f",  from: 20.0, to: END,  rate: 1.4 },
     Rate { motion: "attack_air_b",  from: 28.0, to: END,  rate: 1.4 },
     Rate { motion: "attack_air_hi", from: 26.0, to: END,  rate: 1.4 },
+    Rate { motion: "attack_air_lw", from: 1.0,  to: 18.0, rate: 1.7 }, // dair comes out much faster
     Rate { motion: "attack_air_lw", from: 32.0, to: END,  rate: 1.4 },
     // --- Throws: shorter endings ---
     Rate { motion: "throw_f", from: 20.0, to: END, rate: 1.3 },
     Rate { motion: "throw_b", from: 20.0, to: END, rate: 1.3 },
+    // Uthrow (100 frames) and dthrow (61 frames): no ending lag. GUESSED frames: set
+    // "from" to just after the opponent is released.
+    Rate { motion: "throw_hi", from: 40.0, to: END, rate: 4.0 },
+    Rate { motion: "throw_lw", from: 30.0, to: END, rate: 4.0 },
+    // --- Neutral special: thrown a bit more often, but not spammy (modest speed-up) ---
+    Rate { motion: "special_n",           from: 20.0, to: END, rate: 1.3 },
+    Rate { motion: "special_air_n",       from: 20.0, to: END, rate: 1.3 },
+    Rate { motion: "special_n_start",     from: 1.0,  to: END, rate: 1.25 },
+    Rate { motion: "special_air_n_start", from: 1.0,  to: END, rate: 1.25 },
     // --- Side special ---
     Rate { motion: "special_s_end",         from: 1.0,  to: END, rate: 2.0 },
     Rate { motion: "special_air_s",         from: 20.0, to: END, rate: 1.6 }, // air: less lag
@@ -151,9 +163,12 @@ const CANCELS: &[Cancel] = &[
     Cancel { motion: "attack_lw4", from: 36.0, on_hit_only: false },
     // Ground side special tap: cancellable on hit
     Cancel { motion: "special_s", from: 8.0, on_hit_only: true },
-    // Throws: uthrow cancels any time, dthrow cancels (and you can jump out)
-    Cancel { motion: "throw_hi", from: 1.0,  on_hit_only: false },
-    Cancel { motion: "throw_lw", from: 12.0, on_hit_only: false },
+    // Dash attack: cancel into any move on hit
+    Cancel { motion: "attack_dash", from: 1.0, on_hit_only: true },
+    // Ground side special HOLD chain: cancellable on hit
+    Cancel { motion: "special_s_start", from: 1.0, on_hit_only: true },
+    Cancel { motion: "special_s_hold",  from: 1.0, on_hit_only: true },
+    Cancel { motion: "special_s_spin",  from: 1.0, on_hit_only: true },
 ];
 
 // ------------------------------------------------------------------------------
@@ -273,6 +288,16 @@ unsafe extern "C" fn shadow_main(fighter: &mut L2CFighterCommon) {
         || is("special_air_lw_start_l") || is("special_air_lw_loop_l")
         || is("special_air_lw_hit_l") || is("special_air_lw_end_l");
     if ENABLE_AIR_LW_JUMP && is_air_lw {
+        let jumps_used = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT);
+        let jumps_max = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT_MAX);
+        if ControlModule::check_button_trigger(boma, *CONTROL_PAD_BUTTON_JUMP) && jumps_used < jumps_max {
+            StatusModule::change_status_request_from_script(boma, *FIGHTER_STATUS_KIND_JUMP_AERIAL, true);
+        }
+    }
+
+    // --- Air side special: jump out of it after it hits ---
+    let is_air_s = is("special_air_s") || is("special_air_s_end") || is("special_air_s_end_loop");
+    if ENABLE_AIR_S_JUMP && is_air_s && hit {
         let jumps_used = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT);
         let jumps_max = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT_MAX);
         if ControlModule::check_button_trigger(boma, *CONTROL_PAD_BUTTON_JUMP) && jumps_used < jumps_max {
