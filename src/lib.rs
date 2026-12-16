@@ -1,211 +1,287 @@
-#![feature(
-    proc_macro_hygiene
-)]
-#![allow(
-    unused_macros,
-    unused_imports
-)]
+// SHADOW (Wolf slots c120-c127) - tweaks plugin. Smashline 2. UNTESTED (not built here).
+//
+// Shadow's own scripts are compiled into his plugin and can't be read, so this plugin
+// does NOT replace his moves. It adjusts them from the outside:
+//   RATES   - speeds up animations (faster startup, less ending lag)
+//   POWERS  - scales a move's damage/knockback (more kill power, or less push for combos)
+//   CANCELS - lets a move be cancelled into anything (on hit, or any time)
+// plus: jab -> tilt cancels, a higher/faster up special, and a jump-out for the air
+// down special.
+//
+// Every move and number is in a table near the top so you can tune it in training mode.
+// ALL frame numbers below are GUESSES (I can't read his hitbox timing). If a move's
+// hitboxes get cut short, raise the "from" frame; if a cancel feels too late, lower it.
+//
+// Motion names were checked against Shadow's own motion_list.bin.
 
-use {
-    smash::{
-        lua2cpp::*,
-        phx::*,
-        app::{sv_animcmd::*, lua_bind::*, *},
-        lib::lua_const::*
-    },
-    smash_script::*,
-    smashline::{*, Priority::*}
-};
+use smash::app::lua_bind::*;
+use smash::lib::lua_const::*;
+use smash::lua2cpp::L2CFighterCommon;
+use smash::phx::{Hash40, Vector3f};
+use smashline::*;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-// ==========================================
-// LUIGI - HOLD FORWARD AIR (separate plugin from the fireball one)
-//
-// Tap  = normal forward air (TR4SH Rebuffed Luigi values).
-// Hold = Luigi freezes almost completely with the arm back (and flashes so you
-//        can see the hold registered). Keep holding until the freeze ends and he
-//        finishes the move as an outward chop spike. Let go early and he
-//        finishes as a normal forward air.
-//
-// NOTE: vanilla forward air has no separate wind-up animation. The "pull-back" is
-// the move's own arm-back pose held in near-freeze. A true new pull-back
-// animation would need a custom .nuanmb.
-// ==========================================
+const END: f32 = 999.0;
 
-// ---- HOLD ----
-const HOLD_START_FRAME: f32 = 6.0;
-// Animation speed while holding. Near-freeze so the pose is clearly visible.
-const CHARGE_RATE: f32 = 0.1;
-// Script frames you must keep holding. Real time = CHARGE_STEPS / CHARGE_RATE
-// frames, so 2 steps at 0.1 = 20 frames of holding.
-const CHARGE_STEPS: u32 = 2;
-// Tint while holding so you can see the hold registered (turn off if it fails to build)
-const SHOW_HOLD_FLASH: bool = true;
+// ------------------------------------------------------------------------------
+// RATES: motion, from frame, to frame, animation speed (1.0 = normal)
+// Later entries win over earlier ones when ranges overlap.
+// ------------------------------------------------------------------------------
+struct Rate {
+    motion: &'static str,
+    from: f32,
+    to: f32,
+    rate: f32,
+}
 
-// ---- NORMAL (TAP) FORWARD AIR VALUES: TR4SH Rebuffed Luigi ----
-const TAP_DAMAGE: f32 = 7.0;
-const TAP_ANGLE: u64 = 55;
-const TAP_KBG: i32 = 64;
-const TAP_BKB: i32 = 40;
-const TAP_SIZE_ARM: f32 = 5.6;
-const TAP_SIZE_SHOULDER: f32 = 3.84;
-const HIT_START_FRAME: f32 = 7.0;
-const HIT_END_FRAME: i32 = 12;
-const AUTOCANCEL_ON_FRAME: f32 = 2.0;
-const AUTOCANCEL_OFF_FRAME: f32 = 20.0;
+const RATES: &[Rate] = &[
+    // --- Jabs: less ending lag ---
+    Rate { motion: "attack_11", from: 25.0, to: END, rate: 1.5 },
+    Rate { motion: "attack_12", from: 24.0, to: END, rate: 1.5 },
+    Rate { motion: "attack_13", from: 30.0, to: END, rate: 1.6 },
+    // --- Dash attack ---
+    Rate { motion: "attack_dash", from: 30.0, to: END, rate: 1.5 },
+    // --- Ftilt (all angles + follow-up) ---
+    Rate { motion: "attack_s3_s",  from: 26.0, to: END, rate: 1.5 },
+    Rate { motion: "attack_s3_hi", from: 18.0, to: END, rate: 1.5 },
+    Rate { motion: "attack_s3_lw", from: 30.0, to: END, rate: 1.5 },
+    Rate { motion: "attack_s3_s2", from: 24.0, to: END, rate: 1.5 },
+    // --- Utilt / dtilt (+ dtilt follow-ups) ---
+    Rate { motion: "attack_hi3",    from: 15.0, to: END, rate: 1.5 },
+    Rate { motion: "attack_lw3",    from: 26.0, to: END, rate: 1.5 },
+    Rate { motion: "attack_lw3_s2", from: 28.0, to: END, rate: 1.5 },
+    Rate { motion: "attack_lw3_s3", from: 28.0, to: END, rate: 1.5 },
+    // --- Smashes ---
+    Rate { motion: "attack_s4_s",  from: 34.0, to: END, rate: 1.6 },
+    Rate { motion: "attack_s4_hi", from: 34.0, to: END, rate: 1.6 },
+    Rate { motion: "attack_s4_lw", from: 34.0, to: END, rate: 1.6 },
+    // Usmash / dsmash: ending lag basically removed (also cancellable below)
+    Rate { motion: "attack_hi4", from: 40.0, to: END, rate: 3.0 },
+    Rate { motion: "attack_lw4", from: 36.0, to: END, rate: 3.0 },
+    // --- Aerials ---
+    // Nair comes out faster (frames 1-14), then a quicker ending
+    Rate { motion: "attack_air_n",  from: 1.0,  to: 14.0, rate: 1.5 },
+    Rate { motion: "attack_air_n",  from: 15.0, to: END,  rate: 1.4 },
+    Rate { motion: "attack_air_f",  from: 20.0, to: END,  rate: 1.4 },
+    Rate { motion: "attack_air_b",  from: 28.0, to: END,  rate: 1.4 },
+    Rate { motion: "attack_air_hi", from: 26.0, to: END,  rate: 1.4 },
+    Rate { motion: "attack_air_lw", from: 32.0, to: END,  rate: 1.4 },
+    // --- Throws: shorter endings ---
+    Rate { motion: "throw_f", from: 20.0, to: END, rate: 1.3 },
+    Rate { motion: "throw_b", from: 20.0, to: END, rate: 1.3 },
+    // --- Side special ---
+    Rate { motion: "special_s_end",         from: 1.0,  to: END, rate: 2.0 },
+    Rate { motion: "special_air_s",         from: 20.0, to: END, rate: 1.6 }, // air: less lag
+    Rate { motion: "special_air_s_end",     from: 1.0,  to: END, rate: 3.0 },
+    Rate { motion: "special_air_s_end_loop", from: 1.0, to: END, rate: 2.0 },
+    // --- Down special, grounded: way less ending lag ---
+    Rate { motion: "special_lw_end",   from: 1.0, to: END, rate: 2.5 },
+    Rate { motion: "special_lw_end_l", from: 1.0, to: END, rate: 2.5 },
+    // --- Up special: faster ---
+    Rate { motion: "special_hi_hold",     from: 1.0, to: END, rate: 1.3 },
+    Rate { motion: "special_hi_hold_air", from: 1.0, to: END, rate: 1.3 },
+];
 
-// ---- CHOP (HELD) HITBOX ----
-// 270 = straight down, 360 = straight forward. 315 = outward spike.
-const CHOP_DAMAGE: f32 = 12.0;
-const CHOP_ANGLE: u64 = 315;
-const CHOP_KBG: i32 = 70;
-const CHOP_BKB: i32 = 35;
+// ------------------------------------------------------------------------------
+// POWERS: motion, power multiplier (1.0 = unchanged).
+// Knockback grows with damage, so higher = more damage AND more knockback. Under 1.0
+// = less push (for combos/juggles) but also less damage. This is NOT a true knockback
+// edit: I can't set base knockback / growth / angle separately without his source.
+// ------------------------------------------------------------------------------
+const POWERS: &[(&str, f32)] = &[
+    // Kill power
+    ("attack_s3_s", 1.30), ("attack_s3_hi", 1.30), ("attack_s3_lw", 1.30), ("attack_s3_s2", 1.30), // ftilt
+    ("attack_dash", 1.30),                                       // dash attack
+    ("attack_hi4", 1.35), ("attack_lw4", 1.35),                  // usmash, dsmash
+    ("attack_s4_s", 1.35), ("attack_s4_hi", 1.35), ("attack_s4_lw", 1.35), // fsmash
+    ("throw_f", 1.40),                                           // fthrow (may be ignored by throws)
+    ("throw_b", 1.50),                                           // bthrow (may be ignored by throws)
+    ("attack_air_lw", 1.50),                                     // dair: send down harder / kill at ledge
+    ("attack_air_hi", 1.15),                                     // uair
+    // Ground side special: hold chain kills harder (target ~90%)
+    ("special_s_start", 1.45), ("special_s_hold", 1.45), ("special_s_spin", 1.45),
+    // Air side special: better kill power
+    ("special_air_s", 1.30),
+    // Ground down special: kills better at high percents (target ~98%)
+    ("special_lw_start", 1.35), ("special_lw_loop", 1.35), ("special_lw_hit", 1.35), ("special_lw_end", 1.35),
+    ("special_lw_start_l", 1.35), ("special_lw_loop_l", 1.35), ("special_lw_hit_l", 1.35), ("special_lw_end_l", 1.35),
+    // Combo / juggle moves: LESS push so they link into each other
+    ("attack_air_n", 0.80),   // nair juggles into dair instead of pushing out
+    ("attack_air_f", 0.85),   // fair into fair / nair / dair
+    ("attack_air_b", 0.85),   // two backairs in a row
+];
 
-// Extra sound played once when the chop lands, on top of the hitbox's own sound.
-// I could not confirm the exact name of Luigi's down taunt hit sound, so this is a
-// guess. A wrong name just plays nothing. Replace it with the real name if you
-// find it (a sound viewer will show it).
-const HIT_SOUND: &str = "";
+// ------------------------------------------------------------------------------
+// CANCELS: motion, first frame the move can be cancelled into anything,
+// whether it needs to have hit first.
+// ------------------------------------------------------------------------------
+struct Cancel {
+    motion: &'static str,
+    from: f32,
+    on_hit_only: bool,
+}
 
-// true = every forward air does the chop with no hold (testing only).
-const ALWAYS_SPIKE: bool = false;
+const CANCELS: &[Cancel] = &[
+    // Utilt / dtilt: do anything out of them (also on whiff)
+    Cancel { motion: "attack_hi3",    from: 6.0, on_hit_only: false },
+    Cancel { motion: "attack_lw3",    from: 8.0, on_hit_only: false },
+    Cancel { motion: "attack_lw3_s2", from: 8.0, on_hit_only: false },
+    Cancel { motion: "attack_lw3_s3", from: 8.0, on_hit_only: false },
+    // Aerials: combo into each other on hit (nair -> dair, fair -> fair/nair/dair, bair x2)
+    Cancel { motion: "attack_air_n",  from: 12.0, on_hit_only: true },
+    Cancel { motion: "attack_air_f",  from: 16.0, on_hit_only: true },
+    Cancel { motion: "attack_air_b",  from: 16.0, on_hit_only: true },
+    Cancel { motion: "attack_air_hi", from: 18.0, on_hit_only: true }, // uair juggles
+    // Usmash / dsmash: no ending lag
+    Cancel { motion: "attack_hi4", from: 40.0, on_hit_only: false },
+    Cancel { motion: "attack_lw4", from: 36.0, on_hit_only: false },
+    // Ground side special tap: cancellable on hit
+    Cancel { motion: "special_s", from: 8.0, on_hit_only: true },
+    // Throws: uthrow cancels any time, dthrow cancels (and you can jump out)
+    Cancel { motion: "throw_hi", from: 1.0,  on_hit_only: false },
+    Cancel { motion: "throw_lw", from: 12.0, on_hit_only: false },
+];
 
+// ------------------------------------------------------------------------------
+// Jab 1/2/3 -> tilt cancels
+// ------------------------------------------------------------------------------
+const JAB_CANCEL_START: f32 = 5.0;
+const JAB_CANCEL_ON_HIT_ONLY: bool = false; // true = only after the jab connects
+
+// ------------------------------------------------------------------------------
+// Up special: higher. Emulates a height multiplier by measuring how far he
+// actually rises each frame and adding (MULT - 1.0) times that. 1.0 = unchanged.
+// ------------------------------------------------------------------------------
+const UP_B_HEIGHT_MULT: f32 = 1.6;
+
+const NAN_BITS: u32 = 0x7fc00000;
+const NAN_INIT: AtomicU32 = AtomicU32::new(NAN_BITS);
 const ZERO: AtomicU32 = AtomicU32::new(0);
-static CHOP_ACTIVE: [AtomicU32; 8] = [ZERO; 8];
-static HIT_SFX_DONE: [AtomicU32; 8] = [ZERO; 8];
+static PREV_Y: [AtomicU32; 8] = [NAN_INIT; 8];
+static BOOSTED: [AtomicU32; 8] = [ZERO; 8]; // 1 if power mul was raised/lowered last frame
 
-unsafe fn slot_of(boma: *mut BattleObjectModuleAccessor) -> usize {
-    (WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID) as usize) & 7
-}
+unsafe extern "C" fn shadow_main(fighter: &mut L2CFighterCommon) {
+    let boma = fighter.module_accessor;
+    let motion = MotionModule::motion_kind(boma);
+    let frame = MotionModule::frame(boma);
+    let status = StatusModule::status_kind(boma);
+    let slot = (WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID) as usize) & 7;
+    let is = |name: &str| motion == Hash40::new(name).hash;
 
-unsafe fn cstick_pushed(boma: *mut BattleObjectModuleAccessor) -> bool {
-    let cx = ControlModule::get_sub_stick_x(boma);
-    let cy = ControlModule::get_sub_stick_y(boma);
-    (cx * cx + cy * cy) > 0.25
-}
-
-unsafe fn input_held(boma: *mut BattleObjectModuleAccessor) -> bool {
-    ControlModule::check_button_on(boma, *CONTROL_PAD_BUTTON_ATTACK) || cstick_pushed(boma)
-}
-
-// Plays the extra sound once per swing when the chop connects.
-// Checks both hit and shield so the sound isn't missed.
-unsafe fn try_chop_sound(agent: &mut L2CAgentBase) {
-    if HIT_SOUND.is_empty() {
-        return;
+    // --- Animation speed (faster startup / less ending lag) ---
+    let mut in_table = false;
+    let mut rate = 1.0_f32;
+    for r in RATES.iter() {
+        if is(r.motion) {
+            in_table = true;
+            if frame >= r.from && frame <= r.to {
+                rate = r.rate;
+            }
+        }
     }
-    let slot = slot_of(agent.module_accessor);
-    if CHOP_ACTIVE[slot].load(Ordering::Relaxed) != 0
-        && HIT_SFX_DONE[slot].load(Ordering::Relaxed) == 0
-        && AttackModule::is_infliction_status(
-            agent.module_accessor,
-            *COLLISION_KIND_MASK_HIT | *COLLISION_KIND_MASK_SHIELD,
-        )
+    if in_table {
+        MotionModule::set_rate(boma, rate);
+    }
+
+    // --- Power multipliers (kill power / combo push) ---
+    // Only reset to 1.0 if WE changed it last frame, so his own power settings are left alone.
+    let mut mul: Option<f32> = None;
+    for (m, v) in POWERS.iter() {
+        if is(m) {
+            mul = Some(*v);
+        }
+    }
+    match mul {
+        Some(v) => {
+            AttackModule::set_power_mul(boma, v);
+            BOOSTED[slot].store(1, Ordering::Relaxed);
+        }
+        None => {
+            if BOOSTED[slot].load(Ordering::Relaxed) != 0 {
+                AttackModule::set_power_mul(boma, 1.0);
+                BOOSTED[slot].store(0, Ordering::Relaxed);
+            }
+        }
+    }
+
+    // --- Cancels (act out of the move) ---
+    let hit = AttackModule::is_infliction_status(boma, *COLLISION_KIND_MASK_HIT);
+    for c in CANCELS.iter() {
+        if is(c.motion) && frame >= c.from && (!c.on_hit_only || hit) {
+            CancelModule::enable_cancel(boma);
+        }
+    }
+
+    // --- Jab 1 / 2 / 3 -> tilts ---
+    let is_jab = is("attack_11") || is("attack_12") || is("attack_13");
+    if status == *FIGHTER_STATUS_KIND_ATTACK
+        && is_jab
+        && frame >= JAB_CANCEL_START
+        && (!JAB_CANCEL_ON_HIT_ONLY || hit)
     {
-        HIT_SFX_DONE[slot].store(1, Ordering::Relaxed);
-        macros::PLAY_SE(agent, Hash40::new(HIT_SOUND));
-    }
-}
+        let cat1 = ControlModule::get_command_flag_cat(boma, 0);
+        // Raw input fallback: command flags are often not set during jab
+        let attack_pressed = ControlModule::check_button_trigger(boma, *CONTROL_PAD_BUTTON_ATTACK);
+        let sx = ControlModule::get_stick_x(boma).abs();
+        let sy = ControlModule::get_stick_y(boma);
+        let raw_s3 = attack_pressed && sx > 0.5 && sx >= sy.abs();
+        let raw_hi3 = attack_pressed && sy > 0.5 && sy > sx;
+        let raw_lw3 = attack_pressed && sy < -0.5 && sy.abs() > sx;
 
-unsafe extern "C" fn luigi_game_attackairf(agent: &mut L2CAgentBase) {
-    frame(agent.lua_state_agent, AUTOCANCEL_ON_FRAME);
-    if macros::is_excute(agent) {
-        let slot = slot_of(agent.module_accessor);
-        CHOP_ACTIVE[slot].store(0, Ordering::Relaxed);
-        HIT_SFX_DONE[slot].store(0, Ordering::Relaxed);
-        WorkModule::on_flag(agent.module_accessor, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
-    }
-
-    // ---- Hold check: input must be down on every frame from 3 to HOLD_START_FRAME ----
-    let mut released_early = false;
-    let start = AUTOCANCEL_ON_FRAME as i32 + 1;
-    for f in start..(HOLD_START_FRAME as i32) {
-        frame(agent.lua_state_agent, f as f32);
-        if macros::is_excute(agent) {
-            if !input_held(agent.module_accessor) {
-                released_early = true;
-            }
-        }
-    }
-
-    // ---- Pull-back: near-freeze on the arm-back pose while the input is held ----
-    frame(agent.lua_state_agent, HOLD_START_FRAME);
-    let mut charging = false;
-    if macros::is_excute(agent) {
-        charging = !released_early && input_held(agent.module_accessor);
-        if charging {
-            macros::FT_MOTION_RATE(agent, CHARGE_RATE);
-            // Set it directly as well, in case the macro alone doesn't take
-            MotionModule::set_rate(agent.module_accessor, CHARGE_RATE);
-            if SHOW_HOLD_FLASH {
-                macros::FLASH(agent, 1.0, 0.9, 0.2, 0.35);
-            }
-        }
-    }
-    if charging {
-        let mut completed = true;
-        for _ in 0..CHARGE_STEPS {
-            wait(agent.lua_state_agent, 1.0);
-            if macros::is_excute(agent) {
-                if !input_held(agent.module_accessor) {
-                    completed = false;
-                }
-            }
-            if !completed {
-                break;
-            }
-        }
-        if macros::is_excute(agent) {
-            if completed {
-                let slot = slot_of(agent.module_accessor);
-                CHOP_ACTIVE[slot].store(1, Ordering::Relaxed);
-            }
-            macros::FT_MOTION_RATE(agent, 1.0);
-            MotionModule::set_rate(agent.module_accessor, 1.0);
-            if SHOW_HOLD_FLASH {
-                macros::COL_NORMAL(agent);
-            }
-        }
-    }
-
-    // ---- Hitboxes ----
-    frame(agent.lua_state_agent, HIT_START_FRAME);
-    if macros::is_excute(agent) {
-        let slot = slot_of(agent.module_accessor);
-        if ALWAYS_SPIKE {
-            CHOP_ACTIVE[slot].store(1, Ordering::Relaxed);
-        }
-        if CHOP_ACTIVE[slot].load(Ordering::Relaxed) != 0 {
-            // Held: outward chop spike. Loud (L) kick-type hit sound so it is audible.
-            macros::ATTACK(agent, 0, 0, Hash40::new("arml"), CHOP_DAMAGE, CHOP_ANGLE, CHOP_KBG, 0, CHOP_BKB, TAP_SIZE_ARM, 3.4, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_PUNCH, *ATTACK_REGION_PUNCH);
-            macros::ATTACK(agent, 1, 0, Hash40::new("shoulderl"), CHOP_DAMAGE, CHOP_ANGLE, CHOP_KBG, 0, CHOP_BKB, TAP_SIZE_SHOULDER, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_PUNCH, *ATTACK_REGION_PUNCH);
+        let next = if cat1 & *FIGHTER_PAD_CMD_CAT1_FLAG_ATTACK_S3 != 0 || raw_s3 {
+            Some(*FIGHTER_STATUS_KIND_ATTACK_S3)
+        } else if cat1 & *FIGHTER_PAD_CMD_CAT1_FLAG_ATTACK_HI3 != 0 || raw_hi3 {
+            Some(*FIGHTER_STATUS_KIND_ATTACK_HI3)
+        } else if cat1 & *FIGHTER_PAD_CMD_CAT1_FLAG_ATTACK_LW3 != 0 || raw_lw3 {
+            Some(*FIGHTER_STATUS_KIND_ATTACK_LW3)
         } else {
-            macros::ATTACK(agent, 0, 0, Hash40::new("arml"), TAP_DAMAGE, TAP_ANGLE, TAP_KBG, 0, TAP_BKB, TAP_SIZE_ARM, 3.4, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_PUNCH, *ATTACK_REGION_PUNCH);
-            macros::ATTACK(agent, 1, 0, Hash40::new("shoulderl"), TAP_DAMAGE, TAP_ANGLE, TAP_KBG, 0, TAP_BKB, TAP_SIZE_SHOULDER, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_PUNCH, *ATTACK_REGION_PUNCH);
+            None
+        };
+        if let Some(s) = next {
+            StatusModule::change_status_request_from_script(boma, s, true);
         }
     }
 
-    let first = HIT_START_FRAME as i32 + 1;
-    for f in first..=(first + 8) {
-        frame(agent.lua_state_agent, f as f32);
-        if macros::is_excute(agent) {
-            if f == HIT_END_FRAME {
-                AttackModule::clear_all(agent.module_accessor);
+    // --- Air down special: jump out of it any time ---
+    let is_air_lw = is("special_air_lw_start") || is("special_air_lw_loop")
+        || is("special_air_lw_hit") || is("special_air_lw_end")
+        || is("special_air_lw_start_l") || is("special_air_lw_loop_l")
+        || is("special_air_lw_hit_l") || is("special_air_lw_end_l");
+    if is_air_lw {
+        let jumps_used = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT);
+        let jumps_max = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT_MAX);
+        if ControlModule::check_button_trigger(boma, *CONTROL_PAD_BUTTON_JUMP) && jumps_used < jumps_max {
+            StatusModule::change_status_request_from_script(boma, *FIGHTER_STATUS_KIND_JUMP_AERIAL, true);
+        }
+    }
+
+    // --- Up special height multiplier (emulated) ---
+    if status == *FIGHTER_STATUS_KIND_SPECIAL_HI {
+        let y_now = PostureModule::pos_y(boma);
+        let prev = f32::from_bits(PREV_Y[slot].load(Ordering::Relaxed));
+        if !prev.is_nan() {
+            let dy = y_now - prev;
+            if dy > 0.0 {
+                let up = Vector3f { x: 0.0, y: dy * (UP_B_HEIGHT_MULT - 1.0), z: 0.0 };
+                PostureModule::add_pos(boma, &up);
             }
-            try_chop_sound(agent);
         }
-    }
-
-    frame(agent.lua_state_agent, AUTOCANCEL_OFF_FRAME);
-    if macros::is_excute(agent) {
-        WorkModule::off_flag(agent.module_accessor, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
-        CancelModule::enable_cancel(agent.module_accessor);
+        // Store height after our boost so it isn't counted as natural movement
+        PREV_Y[slot].store(PostureModule::pos_y(boma).to_bits(), Ordering::Relaxed);
+    } else {
+        PREV_Y[slot].store(NAN_BITS, Ordering::Relaxed);
     }
 }
 
-#[skyline::main(name = "z_luigi_fair")]
-pub fn main() {
-    Agent::new("luigi")
-        .acmd("game_attackairf", luigi_game_attackairf, High)
+pub fn install() {
+    // Costumes 120-127 are Shadow's slots (Wolf), so vanilla Wolf is untouched.
+    Agent::new("wolf")
+        .set_costume((120..=127).collect())
+        .on_line(Main, shadow_main)
         .install();
+}
+
+#[skyline::main(name = "z_shadow_changes")]
+pub fn main() {
+    install();
 }
