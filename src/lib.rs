@@ -1,15 +1,11 @@
 #![feature( proc_macro_hygiene )]
-#![allow( unused_macros, unused_imports, unused_variables, dead_code )]
-// EXO Luigi normals (dash attack, tilts, smashes, aerials, grabs, throws), single-file port.
+#![allow( unused_macros, unused_imports, unused_variables )]
+// EXO Luigi neutral special (Thunderhand-style hold -> electric strike), single-file port.
 // Source: Smash Bros EXO b.0.9.4 (fighters/luigi). Credit the EXO authors if you share this.
-// Removed: throw-finish camera zoom lines (needed the singletons crate). Float/scuttle jump not registered.
 
 use {
     smash::{
         app::{
-            ArticleOperationTarget,
-            AttackHeight,
-            HitStatus,
             lua_bind::*,
             sv_animcmd::{frame, wait},
             *
@@ -20,10 +16,7 @@ use {
         phx::*,
     },
     smash_script::{
-        macros::{
-            ATTACK_ABS,
-            *
-        },
+        macros::*,
         *
     },
     smashline::{
@@ -32,886 +25,297 @@ use {
     },
 };
 
-pub const FIGHTER_INSTANCE_WORK_ID_FLAG_CAN_GATLING: LuaConst = LuaConst::new(0x2000011E);
+// ---- EXO custom IDs (same values EXO uses) ----
+pub const FIGHTER_LUIGI_STATUS_KIND_SPECIAL_N_ATTACK: LuaConst = LuaConst::new(0x1F0);
+pub const FIGHTER_LUIGI_INSTANCE_WORK_ID_FLAG_SPECIAL_N_ATTACK_ACTIVE: LuaConst = LuaConst::new(0x200000E9);
+pub const FIGHTER_LUIGI_INSTANCE_WORK_ID_INT_SPECIAL_N_HELD_TIMER: LuaConst = LuaConst::new(0x100000C4);
 
-//Dash Attack ACMD
-unsafe extern "C" fn ssbexo_luigi_dash_attack_acmd(agent: &mut L2CAgentBase) {
+// Make sure the flag/timer start clean when Luigi spawns
+unsafe extern "C" fn exo_luigi_n_on_start(fighter: &mut L2CFighterCommon) {
+    let boma = fighter.module_accessor;
+    WorkModule::off_flag(boma, *FIGHTER_LUIGI_INSTANCE_WORK_ID_FLAG_SPECIAL_N_ATTACK_ACTIVE);
+    WorkModule::set_int(boma, 0, *FIGHTER_LUIGI_INSTANCE_WORK_ID_INT_SPECIAL_N_HELD_TIMER);
+}
+
+unsafe extern "C" fn luigi_special_n_main_status(fighter: &mut L2CFighterCommon) -> L2CValue {
+    let situation_kind = fighter.global_table[SITUATION_KIND].get_i32();
+    let boma = fighter.module_accessor;
+    if situation_kind == *SITUATION_KIND_GROUND {
+        GroundModule::correct(boma, smash::app::GroundCorrectKind(*GROUND_CORRECT_KIND_GROUND_CLIFF_STOP));
+        KineticModule::change_kinetic(boma, *FIGHTER_KINETIC_TYPE_GROUND_STOP);
+        MotionModule::change_motion(boma, Hash40::new("special_n"), 0.0, 1.0, false, 0.0, false, false);
+    }
+    else {
+        GroundModule::correct(boma, smash::app::GroundCorrectKind(*GROUND_CORRECT_KIND_AIR));
+        KineticModule::change_kinetic(boma, *FIGHTER_KINETIC_TYPE_FALL);
+        MotionModule::change_motion(boma, Hash40::new("special_air_n"), 0.0, 1.0, false, 0.0, false, false);
+    }
+    fighter.sub_shift_status_main(L2CValue::Ptr(luigi_special_n_main_loop as *const () as _))
+}
+
+unsafe extern "C" fn luigi_special_n_main_loop(fighter: &mut L2CFighterCommon) -> L2CValue {
+    let current_frame = fighter.global_table[CURRENT_FRAME].get_f32();
+    let situation_kind = fighter.global_table[SITUATION_KIND].get_i32();
+    let boma = fighter.module_accessor;
+    let is_attack_active = WorkModule::is_flag(boma, *FIGHTER_LUIGI_INSTANCE_WORK_ID_FLAG_SPECIAL_N_ATTACK_ACTIVE);
+    let held_neutral_special_timer = WorkModule::get_int(boma, *FIGHTER_LUIGI_INSTANCE_WORK_ID_INT_SPECIAL_N_HELD_TIMER);
+    if CancelModule::is_enable_cancel(boma) {
+        if fighter.sub_wait_ground_check_common(false.into()).get_bool()
+        || fighter.sub_air_check_fall_common().get_bool() {
+            return 1.into();
+        }
+    }
+    if !StatusModule::is_changing(boma) {
+        if StatusModule::is_situation_changed(boma) {
+            if situation_kind == *SITUATION_KIND_GROUND {
+                GroundModule::correct(boma, GroundCorrectKind(*GROUND_CORRECT_KIND_GROUND));
+                KineticModule::change_kinetic(boma, *FIGHTER_KINETIC_TYPE_GROUND_STOP);
+                MotionModule::change_motion_inherit_frame(boma, Hash40::new("special_n"), -1.0, 1.0, 0.0, false, false);
+            }
+            else {
+                GroundModule::correct(boma, GroundCorrectKind(*GROUND_CORRECT_KIND_AIR));
+                KineticModule::change_kinetic(boma, *FIGHTER_KINETIC_TYPE_AIR_STOP);
+                MotionModule::change_motion_inherit_frame(boma, Hash40::new("special_air_n"), -1.0, 1.0, 0.0, false, false);
+            }
+        }
+    }
+    if ControlModule::check_button_on(boma, *CONTROL_PAD_BUTTON_SPECIAL) && !is_attack_active && current_frame < 12.0 {
+        WorkModule::inc_int(boma, *FIGHTER_LUIGI_INSTANCE_WORK_ID_INT_SPECIAL_N_HELD_TIMER);
+    }
+    if held_neutral_special_timer >= 12 {
+        WorkModule::on_flag(boma, *FIGHTER_LUIGI_INSTANCE_WORK_ID_FLAG_SPECIAL_N_ATTACK_ACTIVE);
+    }
+    if current_frame > 12.0 && is_attack_active {
+        fighter.change_status(FIGHTER_LUIGI_STATUS_KIND_SPECIAL_N_ATTACK.into(), false.into());
+    }
+    if MotionModule::is_end(boma) {
+        if situation_kind == *SITUATION_KIND_GROUND {
+            fighter.change_status(FIGHTER_STATUS_KIND_WAIT.into(), false.into());
+        }
+        else {
+            fighter.change_status(FIGHTER_STATUS_KIND_FALL.into(), false.into());
+        }
+    }
+    0.into()
+}
+
+//Neutral Special Attack Pre Status
+unsafe extern "C" fn luigi_special_n_attack_pre_status(fighter: &mut L2CFighterCommon) -> L2CValue {
+    let boma = fighter.module_accessor;
+    StatusModule::init_settings(boma, SituationKind(*SITUATION_KIND_NONE), *FIGHTER_KINETIC_TYPE_UNIQ, *GROUND_CORRECT_KIND_KEEP as u32, GroundCliffCheckKind(*GROUND_CLIFF_CHECK_KIND_NONE), true, *FIGHTER_STATUS_WORK_KEEP_FLAG_NONE_FLAG, *FIGHTER_STATUS_WORK_KEEP_FLAG_NONE_INT, *FIGHTER_STATUS_WORK_KEEP_FLAG_NONE_FLOAT, 0);
+    FighterStatusModuleImpl::set_fighter_status_data(boma, false, *FIGHTER_TREADED_KIND_NO_REAC, false, false, false, (*FIGHTER_LOG_MASK_FLAG_ATTACK_KIND_SPECIAL_N | *FIGHTER_LOG_MASK_FLAG_ACTION_CATEGORY_ATTACK | *FIGHTER_LOG_MASK_FLAG_ACTION_TRIGGER_ON) as u64, 0, *FIGHTER_POWER_UP_ATTACK_BIT_SPECIAL_N as u32, 0);
+    0.into()
+}
+
+//Neutral Special Attack Init Status
+unsafe extern "C" fn luigi_special_n_attack_init_status(fighter: &mut L2CFighterCommon) -> L2CValue {
+    let situation_kind = fighter.global_table[SITUATION_KIND].get_i32();
+    let boma = fighter.module_accessor;
+    if situation_kind != *SITUATION_KIND_GROUND {
+        GroundModule::correct(boma, GroundCorrectKind(*GROUND_CORRECT_KIND_AIR));
+        KineticModule::change_kinetic(boma, *FIGHTER_KINETIC_TYPE_FALL);
+    }
+    else {
+        GroundModule::correct(boma, GroundCorrectKind(*GROUND_CORRECT_KIND_GROUND));
+        KineticModule::change_kinetic(boma, *FIGHTER_KINETIC_TYPE_MOTION);
+    }
+    0.into()
+}
+
+//Neutral Special Attack Main Status
+unsafe extern "C" fn luigi_special_n_attack_main_status(fighter: &mut L2CFighterCommon) -> L2CValue {
+    fighter.sub_change_motion_by_situation(L2CValue::Hash40s("special_n_attack"), L2CValue::Hash40s("special_air_n_attack"), false.into());
+    fighter.sub_shift_status_main(L2CValue::Ptr(luigi_special_n_attack_main_loop as *const () as _))
+}
+
+unsafe extern "C" fn luigi_special_n_attack_main_loop(fighter: &mut L2CFighterCommon) -> L2CValue {
+    let situation_kind = fighter.global_table[SITUATION_KIND].get_i32();
+    let prev_situation_kind = fighter.global_table[PREV_SITUATION_KIND].get_i32();
+    let boma = fighter.module_accessor;
+    if CancelModule::is_enable_cancel(boma) {
+        if fighter.sub_wait_ground_check_common(false.into()).get_bool()
+        || fighter.sub_air_check_fall_common().get_bool() {
+            return 1.into();
+        }
+    }
+    if !StatusModule::is_changing(boma) {
+        if situation_kind == *SITUATION_KIND_GROUND
+        && prev_situation_kind == *SITUATION_KIND_AIR {
+            GroundModule::correct(boma, GroundCorrectKind(*GROUND_CORRECT_KIND_GROUND));
+            KineticModule::change_kinetic(boma, *FIGHTER_KINETIC_TYPE_MOTION);
+            MotionModule::change_motion_inherit_frame(boma, Hash40::new("special_n_attack"), -1.0, 1.0, 0.0, false, false);
+        }
+        if situation_kind == *SITUATION_KIND_AIR
+        && prev_situation_kind == *SITUATION_KIND_GROUND {
+            GroundModule::correct(boma, GroundCorrectKind(*GROUND_CORRECT_KIND_AIR));
+            KineticModule::change_kinetic(boma, *FIGHTER_KINETIC_TYPE_FALL);
+            MotionModule::change_motion_inherit_frame(boma, Hash40::new("special_air_n_attack"), -1.0, 1.0, 0.0, false, false);
+        }
+    }
+    if MotionModule::is_end(boma) {
+        if situation_kind != *SITUATION_KIND_GROUND {
+            fighter.change_status(FIGHTER_STATUS_KIND_FALL.into(), false.into());
+        }
+        else {
+            fighter.change_status(FIGHTER_STATUS_KIND_WAIT.into(), false.into());
+        }
+        return 1.into();
+    }
+    0.into()
+}
+
+//Neutral Special Attack Exec Status
+unsafe extern "C" fn luigi_special_n_attack_exec_status(_fighter: &mut L2CFighterCommon) -> L2CValue {
+    0.into()
+}
+
+//Neutral Special Attack End Status
+unsafe extern "C" fn luigi_special_n_attack_end_status(fighter: &mut L2CFighterCommon) -> L2CValue {
+    let boma = fighter.module_accessor;
+    WorkModule::off_flag(boma, *FIGHTER_LUIGI_INSTANCE_WORK_ID_FLAG_SPECIAL_N_ATTACK_ACTIVE);
+    WorkModule::set_int(boma, 0, *FIGHTER_LUIGI_INSTANCE_WORK_ID_INT_SPECIAL_N_HELD_TIMER);
+    0.into()
+}
+
+//Neutral Special Attack Exit Status
+unsafe extern "C" fn luigi_special_n_attack_exit_status(fighter: &mut L2CFighterCommon) -> L2CValue {
+    let boma = fighter.module_accessor;
+    WorkModule::off_flag(boma, *FIGHTER_LUIGI_INSTANCE_WORK_ID_FLAG_SPECIAL_N_ATTACK_ACTIVE);
+    WorkModule::set_int(boma, 0, *FIGHTER_LUIGI_INSTANCE_WORK_ID_INT_SPECIAL_N_HELD_TIMER);
+    0.into()
+}
+
+//Grounded Neutral Special Attack ACMD
+unsafe extern "C" fn ssbexo_luigi_grounded_neutral_special_attack_acmd(agent: &mut L2CAgentBase) {
     let lua_state = agent.lua_state_agent;
     let boma = agent.module_accessor;
-    frame(lua_state, 4.0);
+    frame(lua_state, 5.0);
     if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("top"), 2.0, 0, 10, 0, 38, 3.6, 0.0, 8.2, 8.0, None, None, None, 0.5, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_rush"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_LUIGI_ATTACKDASH, *ATTACK_REGION_PUNCH);
-        ATTACK(agent, 1, 0, Hash40::new("top"), 2.0, 0, 10, 0, 60, 4.0, 0.0, 8.2, 2.0, None, None, None, 0.5, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_rush"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_LUIGI_ATTACKDASH, *ATTACK_REGION_PUNCH);
-    }
-    wait(lua_state, 1.0);
-    if is_excute(agent) {
-        WorkModule::off_flag(boma, *FIGHTER_INSTANCE_WORK_ID_FLAG_CAN_GATLING);
-        AttackModule::clear_all(boma);
+        ATTACK(agent, 0, 0, Hash40::new("top"), 9.0, 66, 120, 0, 35, 5.0, 0.0, 9.0, 8.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_elec"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_ELEC, *ATTACK_REGION_PUNCH);
+        ATTACK(agent, 1, 0, Hash40::new("top"), 9.0, 66, 120, 0, 35, 3.0, 0.0, 9.0, 2.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_elec"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_ELEC, *ATTACK_REGION_PUNCH);
+        AttackModule::set_add_reaction_frame_revised(boma, 1, 12.0, false);
+        AttackModule::set_add_reaction_frame_revised(boma, 0, 12.0, false);
     }
     frame(lua_state, 8.0);
     if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("top"), 2.0, 0, 10, 0, 38, 3.6, 0.0, 8.2, 8.0, None, None, None, 0.5, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_rush"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_LUIGI_ATTACKDASH, *ATTACK_REGION_PUNCH);
-        ATTACK(agent, 1, 0, Hash40::new("top"), 2.0, 0, 10, 0, 60, 4.0, 0.0, 8.2, 2.0, None, None, None, 0.5, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_rush"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_LUIGI_ATTACKDASH, *ATTACK_REGION_PUNCH);
-    }
-    wait(lua_state, 1.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-    frame(lua_state, 12.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("top"), 2.0, 0, 10, 0, 38, 3.6, 0.0, 8.2, 8.0, None, None, None, 0.5, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_rush"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_LUIGI_ATTACKDASH, *ATTACK_REGION_PUNCH);
-        ATTACK(agent, 1, 0, Hash40::new("top"), 2.0, 0, 10, 0, 60, 4.0, 0.0, 8.2, 2.0, None, None, None, 0.5, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_rush"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_LUIGI_ATTACKDASH, *ATTACK_REGION_PUNCH);
-    }
-    wait(lua_state, 1.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-    frame(lua_state, 16.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("top"), 2.0, 15, 10, 0, 24, 3.6, 0.0, 8.2, 8.0, None, None, None, 0.5, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, true, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_rush"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_LUIGI_ATTACKDASH, *ATTACK_REGION_PUNCH);
-        ATTACK(agent, 1, 0, Hash40::new("top"), 2.0, 10, 10, 0, 48, 4.0, 0.0, 8.2, 2.0, None, None, None, 0.5, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, true, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_rush"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_LUIGI_ATTACKDASH, *ATTACK_REGION_PUNCH);
-    }
-    wait(lua_state, 1.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-    frame(lua_state, 25.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("top"), 4.0, 361, 128, 0, 60, 5.0, 0.0, 8.0, 12.0, None, None, None, 2.5, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_LUIGI_ATTACKDASH, *ATTACK_REGION_PUNCH);
-        ATTACK(agent, 1, 0, Hash40::new("top"), 4.0, 361, 128, 0, 60, 4.0, 0.0, 8.0, 5.0, None, None, None, 2.5, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_LUIGI_ATTACKDASH, *ATTACK_REGION_PUNCH);
-    }
-    wait(lua_state, 1.0);
-    if is_excute(agent) {
         AttackModule::clear_all(boma);
     }
 }
 
-//Up Tilt ACMD
-unsafe extern "C" fn ssbexo_luigi_up_tilt_acmd(agent: &mut L2CAgentBase) {
+//Aerial Neutral Special Attack ACMD
+unsafe extern "C" fn ssbexo_luigi_aerial_neutral_special_attack_acmd(agent: &mut L2CAgentBase) {
     let lua_state = agent.lua_state_agent;
     let boma = agent.module_accessor;
     frame(lua_state, 5.0);
     if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("neck"), 5.0, 80, 120, 0, 38, 3.3, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_coin"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_COIN, *ATTACK_REGION_PUNCH);
-        ATTACK(agent, 1, 0, Hash40::new("arml"), 5.0, 80, 120, 0, 38, 4.3, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_coin"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_COIN, *ATTACK_REGION_PUNCH);
-        ATTACK(agent, 2, 0, Hash40::new("handl"), 5.0, 80, 120, 0, 38, 4.8, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_coin"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_COIN, *ATTACK_REGION_PUNCH);
+        ATTACK(agent, 0, 0, Hash40::new("top"), 9.0, 66, 120, 0, 35, 5.0, 0.0, 9.0, 8.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_elec"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_ELEC, *ATTACK_REGION_PUNCH);
+        ATTACK(agent, 1, 0, Hash40::new("top"), 9.0, 66, 120, 0, 35, 3.0, 0.0, 9.0, 2.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_elec"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_ELEC, *ATTACK_REGION_PUNCH);
+        AttackModule::set_add_reaction_frame_revised(boma, 1, 12.0, false);
+        AttackModule::set_add_reaction_frame_revised(boma, 0, 12.0, false);
+        KineticModule::add_speed(boma, &Vector3f{x: -0.5, y: 0.0, z: 0.0});
     }
-    wait(lua_state, 6.0);
+    frame(lua_state, 8.0);
     if is_excute(agent) {
         AttackModule::clear_all(boma);
     }
 }
 
-//Down Tilt ACMD
-unsafe extern "C" fn ssbexo_luigi_down_tilt_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    frame(lua_state, 5.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("kneer"), 5.0, 361, 72, 0, 32, 4.8, 3.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_LL, *COLLISION_SOUND_ATTR_KAMEHIT, *ATTACK_REGION_KICK);
-        ATTACK(agent, 1, 0, Hash40::new("legr"), 5.0, 361, 72, 0, 32, 3.8, 2.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_LL, *COLLISION_SOUND_ATTR_KAMEHIT, *ATTACK_REGION_KICK);
-        AttackModule::set_attack_height_all(boma, AttackHeight(*ATTACK_HEIGHT_LOW), false);
-    }
-    wait(lua_state, 4.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-}
-
-//Forward Smash ACMD
-unsafe extern "C" fn ssbexo_luigi_forward_smash_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    frame(lua_state, 5.0);
-    if is_excute(agent) {
-        WorkModule::on_flag(boma, *FIGHTER_STATUS_ATTACK_FLAG_START_SMASH_HOLD);
-    }
-    frame(lua_state, 12.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("shoulderl"), 15.0, 45, 121, 0, 20, 3.8, 8.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 5, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_elec"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_ELEC, *ATTACK_REGION_PUNCH);
-        ATTACK(agent, 1, 0, Hash40::new("shoulderl"), 15.0, 45, 121, 0, 20, 4.3, 2.5, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 5, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_sting"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_LUIGI_SMASH, *ATTACK_REGION_PUNCH);
-    }
-    wait(lua_state, 2.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-}
-
-//Forward Smash Hi ACMD
-unsafe extern "C" fn ssbexo_luigi_forward_smash_hi_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    frame(lua_state, 12.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("shoulderl"), 15.0, 65, 121, 0, 20, 3.8, 8.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 5, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_elec"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_ELEC, *ATTACK_REGION_PUNCH);
-        ATTACK(agent, 1, 0, Hash40::new("shoulderl"), 15.0, 65, 121, 0, 20, 4.3, 2.5, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 5, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_sting"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_LUIGI_SMASH, *ATTACK_REGION_PUNCH);
-    }
-    wait(lua_state, 2.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-}
-
-//Forward Smash Lw ACMD
-unsafe extern "C" fn ssbexo_luigi_forward_smash_lw_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    frame(lua_state, 12.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("shoulderl"), 15.0, 40, 116, 0, 20, 3.8, 8.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 5, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_elec"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_ELEC, *ATTACK_REGION_PUNCH);
-        ATTACK(agent, 1, 0, Hash40::new("shoulderl"), 15.0, 40, 116, 0, 20, 4.3, 2.5, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 5, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_sting"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_LUIGI_SMASH, *ATTACK_REGION_PUNCH);
-        AttackModule::set_attack_height_all(boma, AttackHeight(*ATTACK_HEIGHT_LOW), false);
-    }
-    wait(lua_state, 2.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-}
-
-//Up Smash ACMD
-unsafe extern "C" fn ssbexo_luigi_up_smash_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    frame(lua_state, 7.0);
-    if is_excute(agent) {
-        WorkModule::on_flag(boma, *FIGHTER_STATUS_ATTACK_FLAG_START_SMASH_HOLD);
-    }
-    frame(lua_state, 9.0);
-    if is_excute(agent) {
-        HIT_NODE(agent, Hash40::new("head"), *HIT_STATUS_XLU);
-        HIT_NODE(agent, Hash40::new("snout"), *HIT_STATUS_XLU);
-        ATTACK(agent, 0, 0, Hash40::new("head"), 14.0, 110, 98, 0, 35, 4.8, 2.8, -1.2, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_PUNCH, *ATTACK_REGION_HEAD);
-        ATTACK(agent, 1, 0, Hash40::new("hip"), 12.0, 110, 98, 0, 35, 4.0, 4.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_PUNCH, *ATTACK_REGION_HEAD);
-    }
-    wait(lua_state, 5.0);
-    if is_excute(agent) {
-        HitModule::set_status_all(boma, HitStatus(*HIT_STATUS_NORMAL), 0);
-        AttackModule::clear_all(boma);
-    }
-}
-
-//Down Smash ACMD
-unsafe extern "C" fn ssbexo_luigi_down_smash_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    frame(lua_state, 3.0);
-    if is_excute(agent) {
-        WorkModule::on_flag(boma, *FIGHTER_STATUS_ATTACK_FLAG_START_SMASH_HOLD);
-    }
-    frame(lua_state, 6.0);
-    if is_excute(agent) {
-        ATTACK(agent, 1, 0, Hash40::new("top"), 14.0, 120, 65, 0, 50, 4.5, 0.0, 3.6, 11.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
-        ATTACK(agent, 0, 0, Hash40::new("top"), 15.0, 120, 65, 0, 50, 4.0, 0.0, 3.6, 6.5, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
-        AttackModule::set_add_reaction_frame_revised(boma, 1, 8.0, false);
-        AttackModule::set_add_reaction_frame_revised(boma, 0, 8.0, false);
-        AttackModule::set_attack_height_all(boma, AttackHeight(*ATTACK_HEIGHT_LOW), false);
-    }
-    wait(lua_state, 2.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-    frame(lua_state, 14.0);
-    if is_excute(agent) {
-        ATTACK(agent, 1, 0, Hash40::new("top"), 14.0, 87, 65, 0, 50, 4.5, 0.0, 3.6, -10.8, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
-        ATTACK(agent, 0, 0, Hash40::new("top"), 15.0, 87, 65, 0, 50, 4.0, 0.0, 3.6, -6.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
-        AttackModule::set_attack_height_all(boma, AttackHeight(*ATTACK_HEIGHT_LOW), false);
-    }
-    wait(lua_state, 2.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-}
-
-//Scuttle Jump ACMD
-unsafe extern "C" fn ssbexo_luigi_scuttle_jump_acmd(_agent: &mut L2CAgentBase) {}
-
-//Scuttle Jump Effect
-unsafe extern "C" fn ssbexo_luigi_scuttle_jump_effect(_agent: &mut L2CAgentBase) {}
-
-//Scuttle Jump Sound
-unsafe extern "C" fn ssbexo_luigi_scuttle_jump_sound(agent: &mut L2CAgentBase) {
+//Grounded Neutral Special Attack Effect
+unsafe extern "C" fn ssbexo_luigi_grounded_neutral_special_attack_effect(agent: &mut L2CAgentBase) {
     let lua_state = agent.lua_state_agent;
     if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_luigi_jump03"));
-    }
-    frame(lua_state, 6.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_luigi_batabata"));
-    }
-    frame(lua_state, 18.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_luigi_batabata"));
-    }
-    frame(lua_state, 24.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_luigi_batabata"));
-    }
-    frame(lua_state, 31.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_luigi_batabata"));
-    }
-    frame(lua_state, 38.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_luigi_batabata"));
-    }
-    frame(lua_state, 47.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_luigi_batabata"));
-    }
-    frame(lua_state, 54.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_luigi_batabata"));
-    }
-    frame(lua_state, 63.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_luigi_batabata"));
-    }
-    frame(lua_state, 78.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_luigi_batabata"));
-    }
-    frame(lua_state, 89.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_luigi_batabata"));
-    }
-    frame(lua_state, 100.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_luigi_batabata"));
-    }
-}
-
-//Scuttle Jump Expression
-unsafe extern "C" fn ssbexo_luigi_scuttle_jump_expression(_agent: &mut L2CAgentBase) {}
-
-//Nair ACMD
-unsafe extern "C" fn ssbexo_luigi_nair_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    if is_excute(agent) {
-        WorkModule::on_flag(boma, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
+        EFFECT(agent, Hash40::new("sys_smash_flash_s"), Hash40::new("top"), 5, 15, 0, 0, 0, 0, 0.9, 0, 0, 0, 0, 0, 0, false);
     }
     frame(lua_state, 4.0);
     if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("legl"), 9.0, 75, 65, 0, 40, 4.0, 1.2, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
-        ATTACK(agent, 1, 0, Hash40::new("kneel"), 9.0, 75, 65, 0, 40, 5.0, 3.2, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
-    }
-    frame(lua_state, 9.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("legl"), 6.0, 75, 55, 0, 30, 4.0, 1.2, 0.0, 0.0, None, None, None, 0.8, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
-        ATTACK(agent, 1, 0, Hash40::new("kneel"), 6.0, 75, 55, 0, 30, 5.0, 3.2, 0.0, 0.0, None, None, None, 0.8, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
-    }
-    frame(lua_state, 18.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-    frame(lua_state, 37.0);
-    if is_excute(agent) {
-        WorkModule::off_flag(boma, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
-    }
-}
-
-//Nair Effect
-unsafe extern "C" fn ssbexo_luigi_nair_effect(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    frame(lua_state, 5.0);
-    if is_excute(agent) {
-        EFFECT_FOLLOW_FLIP(agent, Hash40::new("sys_attack_arc_b"), Hash40::new("sys_attack_arc_b"), Hash40::new("top"), -1, 8.5, 0.5, 0, -75, 100, 0.85, true, *EF_FLIP_YZ);
-    }
-}
-
-//Nair Sound
-unsafe extern "C" fn ssbexo_luigi_nair_sound(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    frame(lua_state, 5.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_common_punch_kick_swing_l"));
-        PLAY_SEQUENCE(agent, Hash40::new("seq_luigi_rnd_attack"));
-    }
-}
-
-//Nair Expression
-unsafe extern "C" fn ssbexo_luigi_nair_expression(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    if is_excute(agent) {
-        ItemModule::set_have_item_visibility(boma, false, 0);
-        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
-    }
-    frame(lua_state, 3.0);
-    if is_excute(agent) {
-        ControlModule::set_rumble(boma, Hash40::new("rbkind_nohits"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        let rand = &Vector3f{x: sv_math::randf(hash40("fighter"), 50.0), y: sv_math::randf(hash40("stage"), 50.0), z: sv_math::randf(hash40("luigi"), 50.0)};
+        let flip = &Vector3f{x: if sv_math::randf(hash40("fighter"), 1.0) == 0.0 {-1.0} else {1.0}, y: if sv_math::randf(hash40("stage"), 1.0) == 0.0 {-1.0} else {1.0}, z: if sv_math::randf(hash40("luigi"), 1.0) == 0.0 {-1.0} else {1.0}};
+        EFFECT_FOLLOW(agent, Hash40::new("sys_mball_beam"), Hash40::new("top"), 0.0, 9.0, 12.0, 0.0 + (rand.x*flip.x), 0, 0, 0.5, true);
+        EFFECT_FOLLOW(agent, Hash40::new("sys_mball_beam"), Hash40::new("top"), 0.0, 9.0, 12.0, 120.0 + (rand.y*flip.y), 0, 0, 0.5, true);
+        EFFECT_FOLLOW(agent, Hash40::new("sys_mball_beam"), Hash40::new("top"), 0.0, 9.0, 12.0, 240.0 + (rand.z*flip.z), 0, 0, 0.5, true);
     }
     frame(lua_state, 5.0);
     if is_excute(agent) {
-        RUMBLE_HIT(agent, Hash40::new("rbkind_attacks"), 0);
-    }
-}
-
-//Fair ACMD
-unsafe extern "C" fn ssbexo_luigi_fair_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    frame(lua_state, 2.0);
-    if is_excute(agent) {
-        WorkModule::on_flag(boma, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
-    }
-    frame(lua_state, 7.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("arml"), 8.0, 361, 75, 0, 30, 5.6, 3.4, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_HARISEN, *ATTACK_REGION_PUNCH);
-        ATTACK(agent, 1, 0, Hash40::new("shoulderl"), 8.0, 361, 75, 0, 30, 3.84, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_HARISEN, *ATTACK_REGION_PUNCH);
-    }
-    wait(lua_state, 4.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-    frame(lua_state, 21.0);
-    if is_excute(agent) {
-        WorkModule::off_flag(boma, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
-    }
-}
-
-//Uair ACMD
-unsafe extern "C" fn ssbexo_luigi_uair_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    frame(lua_state, 2.0);
-    if is_excute(agent) {
-        WorkModule::on_flag(boma, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
-    }
-    frame(lua_state, 5.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("legr"), 11.0, 35, 45, 0, 42, 4.0, 1.2, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
-        ATTACK(agent, 1, 0, Hash40::new("kneer"), 11.0, 35, 45, 0, 42, 4.0, 3.2, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
+        FLASH(agent, 0, 0.25, 1.0, 0.7);
+        EFFECT_FOLLOW(agent, Hash40::new("sys_hit_elec_s"), Hash40::new("top"), 0.0, 9.0, 12.0, 0, 90, 90, 0.4, true);
+        EFFECT_FOLLOW(agent, Hash40::new("sys_sp_flash"), Hash40::new("top"), 0.0, 9.0, 12.0, 0, 90, 90, 0.5, true);
+        EFFECT_FOLLOW(agent, Hash40::new("sys_h_smoke_b"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 0.5, true);
+        LAST_EFFECT_SET_COLOR(agent, 0.2, 0.2, 0.2);
+        LANDING_EFFECT(agent, Hash40::new("sys_atk_smoke"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, true);
     }
     frame(lua_state, 8.0);
     if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("legr"), 9.0, 75, 108, 0, 20, 4.0, 1.2, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
-        ATTACK(agent, 1, 0, Hash40::new("kneer"), 9.0, 75, 108, 0, 20, 4.0, 3.2, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
-    }
-    frame(lua_state, 12.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-    frame(lua_state, 19.0);
-    if is_excute(agent) {
-        WorkModule::off_flag(boma, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
+        COL_NORMAL(agent);
     }
 }
 
-//Dair ACMD
-unsafe extern "C" fn ssbexo_luigi_dair_acmd(agent: &mut L2CAgentBase) {
+//Aerial Neutral Special Attack Effect
+unsafe extern "C" fn ssbexo_luigi_aerial_neutral_special_attack_effect(agent: &mut L2CAgentBase) {
     let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    frame(lua_state, 6.0);
     if is_excute(agent) {
-        WorkModule::on_flag(boma, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
-    }
-    frame(lua_state, 10.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("top"), 10.0, 285, 80, 0, 30, 3.0, 0.0, 1.0, 2.8, None, None, None, 1.4, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_A, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
-    }
-    frame(lua_state, 11.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("hip"), 8.0, 361, 100, 0, 45, 3.3, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
-        ATTACK(agent, 1, 0, Hash40::new("kneer"), 8.0, 361, 100, 0, 45, 5.2, 4.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_KICK);
-    }
-    frame(lua_state, 15.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-    frame(lua_state, 24.0);
-    if is_excute(agent) {
-        WorkModule::off_flag(boma, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
-    }
-}
-
-//Standing Grab ACMD
-unsafe extern "C" fn ssbexo_luigi_grab_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    if is_excute(agent) {
-        GrabModule::set_rebound(boma, true);
-    }
-    frame(lua_state, 6.0);
-    if is_excute(agent) {
-        CATCH(agent, 0, Hash40::new("top"), 3.3, 0.0, 6.6, 4.0, Some(0.0), Some(6.6), Some(10.0), *FIGHTER_STATUS_KIND_CAPTURE_PULLED, *COLLISION_SITUATION_MASK_GA);
-    }
-    game_CaptureCutCommon(agent);
-    wait(lua_state, 2.0);
-    if is_excute(agent) {
-        grab!(agent, *MA_MSC_CMD_GRAB_CLEAR_ALL);
-        WorkModule::on_flag(boma, *FIGHTER_STATUS_CATCH_FLAG_CATCH_WAIT);
-        GrabModule::set_rebound(boma, false);
-    }
-}
-
-//Standing Grab Effect
-unsafe extern "C" fn ssbexo_luigi_grab_effect(_agent: &mut L2CAgentBase) {}
-
-//Standing Grab Sound
-unsafe extern "C" fn ssbexo_luigi_grab_sound(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    frame(lua_state, 6.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_common_swing_05"));
-    }
-    wait(lua_state, 4.0);
-    if is_excute(agent) {
-        STOP_SE(agent, Hash40::new("se_common_swing_05"));
-    }
-}
-
-//Standing Grab Expression
-unsafe extern "C" fn ssbexo_luigi_grab_expression(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    if is_excute(agent) {
-        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
-    }
-    frame(lua_state, 5.0);
-    if is_excute(agent) {
-        ControlModule::set_rumble(boma, Hash40::new("rbkind_nohits"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
-    }
-}
-
-//Dash Grab ACMD
-unsafe extern "C" fn ssbexo_luigi_dash_grab_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    if is_excute(agent) {
-        GrabModule::set_rebound(boma, true);
-    }
-    frame(lua_state, 7.0);
-    if is_excute(agent) {
-        CATCH(agent, 0, Hash40::new("top"), 2.6, 0.0, 6.6, 4.0, Some(0.0), Some(6.6), Some(10.4), *FIGHTER_STATUS_KIND_CAPTURE_PULLED, *COLLISION_SITUATION_MASK_GA);
-    }
-    game_CaptureCutCommon(agent);
-    wait(lua_state, 2.0);
-    if is_excute(agent) {
-        grab!(agent, *MA_MSC_CMD_GRAB_CLEAR_ALL);
-        WorkModule::on_flag(boma, *FIGHTER_STATUS_CATCH_FLAG_CATCH_WAIT);
-        GrabModule::set_rebound(boma, false);
-    }
-}
-
-//Dash Grab Sound
-unsafe extern "C" fn ssbexo_luigi_dash_grab_sound(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    frame(lua_state, 7.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_common_swing_05"));
-    }
-    frame(lua_state, 11.0);
-    if is_excute(agent) {
-        STOP_SE(agent, Hash40::new("se_common_swing_05"));
-        PLAY_SE(agent, Hash40::new("se_luigi_step_right_m"));
-    }
-    frame(lua_state, 18.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_luigi_step_left_m"));
-    }
-}
-
-//Dash Grab Expression
-unsafe extern "C" fn ssbexo_luigi_dash_grab_expression(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    if is_excute(agent) {
-        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
-    }
-    frame(lua_state, 7.0);
-    if is_excute(agent) {
-        ControlModule::set_rumble(boma, Hash40::new("rbkind_nohits"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
-    }
-}
-
-//Pivot Grab ACMD
-unsafe extern "C" fn ssbexo_luigi_pivot_grab_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    if is_excute(agent) {
-        GrabModule::set_rebound(boma, true);
-    }
-    frame(lua_state, 8.0);
-    if is_excute(agent) {
-        CATCH(agent, 0, Hash40::new("top"), 3.3, 0.0, 6.6, -4.0, Some(0.0), Some(6.6), Some(-14.7), *FIGHTER_STATUS_KIND_CAPTURE_PULLED, *COLLISION_SITUATION_MASK_GA);
-    }
-    game_CaptureCutCommon(agent);
-    wait(lua_state, 3.0);
-    if is_excute(agent) {
-        grab!(agent, *MA_MSC_CMD_GRAB_CLEAR_ALL);
-        WorkModule::on_flag(boma, *FIGHTER_STATUS_CATCH_FLAG_CATCH_WAIT);
-        GrabModule::set_rebound(boma, false);
-    }
-}
-
-//Pivot Grab Sound
-unsafe extern "C" fn ssbexo_luigi_pivot_grab_sound(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    frame(lua_state, 8.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_common_swing_05"));
-    }
-    wait(lua_state, 4.0);
-    if is_excute(agent) {
-        STOP_SE(agent, Hash40::new("se_common_swing_05"));
-    }
-}
-
-//Pivot Grab Expression
-unsafe extern "C" fn ssbexo_luigi_pivot_grab_expression(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    if is_excute(agent) {
-        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 5);
-    }
-    frame(lua_state, 8.0);
-    if is_excute(agent) {
-        ControlModule::set_rumble(boma, Hash40::new("rbkind_nohits"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
-    }
-}
-
-//Pummel ACMD
-unsafe extern "C" fn ssbexo_luigi_pummel_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    frame(lua_state, 1.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("top"), 1.2, 361, 100, 40, 0, 5.0, 0.0, 10.0, 10.0, None, None, None, 2.1, 1.0, *ATTACK_SETOFF_KIND_OFF, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_S, *COLLISION_SOUND_ATTR_KICK, *ATTACK_REGION_HEAD);
-        AttackModule::set_catch_only_all(boma, true, false);
-    }
-    wait(lua_state, 1.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-}
-
-//Pummel Effect
-unsafe extern "C" fn ssbexo_luigi_pummel_effect(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    frame(lua_state, 16.0);
-    if is_excute(agent) {
-        EFFECT_ALPHA(agent, Hash40::new("sys_attack_impact"), Hash40::new("top"), 8, 8, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, false, 0.7);
-    }
-}
-
-//Pummel Expression
-unsafe extern "C" fn ssbexo_luigi_pummel_expression(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    frame(lua_state, 16.0);
-    if is_excute(agent) {
-        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
-        RUMBLE_HIT(agent, Hash40::new("rbkind_attacks"), 0);
-    }
-}
-
-//Forward Throw ACMD
-unsafe extern "C" fn ssbexo_luigi_forward_throw_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    if is_excute(agent) {
-        ATTACK_ABS(agent, *FIGHTER_ATTACK_ABSOLUTE_KIND_THROW, 0, 6.0, 45, 85, 0, 60, 0.0, 1.0, *ATTACK_LR_CHECK_F, 0.0, true, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_S, *COLLISION_SOUND_ATTR_NONE, *ATTACK_REGION_THROW);
-        ATTACK_ABS(agent, *FIGHTER_ATTACK_ABSOLUTE_KIND_CATCH, 0, 3.0, 361, 100, 0, 40, 0.0, 1.0, *ATTACK_LR_CHECK_F, 0.0, true, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_S, *COLLISION_SOUND_ATTR_NONE, *ATTACK_REGION_THROW);
-    }
-    frame(lua_state, 10.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("kneel"), 3.0, 361, 72, 0, 70, 7.0, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_OFF, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_LL, *COLLISION_SOUND_ATTR_KAMEHIT, *ATTACK_REGION_KICK);
-        CHECK_FINISH_CAMERA(agent, 10, 6);
-    }
-    frame(lua_state, 11.0);
-    if is_excute(agent) {
-        let target = WorkModule::get_int64(boma, *FIGHTER_STATUS_THROW_WORK_INT_TARGET_OBJECT);
-        let target_group = WorkModule::get_int64(boma, *FIGHTER_STATUS_THROW_WORK_INT_TARGET_HIT_GROUP);
-        let target_no = WorkModule::get_int64(boma, *FIGHTER_STATUS_THROW_WORK_INT_TARGET_HIT_NO);
-        ATK_HIT_ABS(agent, *FIGHTER_ATTACK_ABSOLUTE_KIND_THROW, Hash40::new("throw"), target, target_group, target_no);
-    }
-    frame(lua_state, 12.0);
-    if is_excute(agent) {
-        AttackModule::clear_all(boma);
-    }
-}
-
-//Forward Throw Effect
-unsafe extern "C" fn ssbexo_luigi_forward_throw_effect(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    frame(lua_state, 9.0);
-    if is_excute(agent) {
-        EFFECT(agent, Hash40::new("sys_attack_line"), Hash40::new("top"), 0, 5.0, 0, 0, 0, 0, 0.8, 0, 0, 0, 0, 0, 0, true);
-    }
-    frame(lua_state, 10.0);
-    if is_excute(agent) {
-        FOOT_EFFECT(agent, Hash40::new("sys_run_smoke"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 1.2, 0, 0, 0, 0, 0, 0, false);
-        EFFECT_ALPHA(agent, Hash40::new("sys_attack_impact"), Hash40::new("top"), 0, 6, 10.0, 0, 0, 0, 1.3, 0, 0, 0, 0, 0, 0, true, 0.8);
-    }
-    frame(lua_state, 11.0);
-    if is_excute(agent) {
-        EFFECT(agent, Hash40::new("sys_smash_flash_s"), Hash40::new("throw"), 0, 0, 0, 0, 0, 0, 1.5, 0, 0, 0, 0, 0, 0, true);
-    }
-    frame(lua_state, 34.0);
-    if is_excute(agent) {
-        FOOT_EFFECT(agent, Hash40::new("sys_run_smoke"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 1.2, 0, 0, 0, 0, 0, 0, false);
-    }
-}
-
-//Forward Throw Sound
-unsafe extern "C" fn ssbexo_luigi_forward_throw_sound(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    frame(lua_state, 2.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_common_throw_01"));
-    }
-    frame(lua_state, 8.0);
-    if is_excute(agent) {
-        PLAY_SEQUENCE(agent, Hash40::new("seq_luigi_rnd_attack"));
-    }
-    frame(lua_state, 10.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_common_punch_kick_swing_m"));
-    }
-}
-
-//Forward Throw Expression
-unsafe extern "C" fn ssbexo_luigi_forward_throw_expression(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    if is_excute(agent) {
-        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
-    }
-    frame(lua_state, 2.0);
-    if is_excute(agent) {
-        ControlModule::set_rumble(boma, Hash40::new("rbkind_nohitm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
-        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_R);
-    }
-    frame(lua_state, 11.0);
-    if is_excute(agent) {
-        ControlModule::set_rumble(boma, Hash40::new("rbkind_attackl"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
-        QUAKE(agent, *CAMERA_QUAKE_KIND_M);
-    }
-    frame(lua_state, 34.0);
-    if is_excute(agent) {
-        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
-    }
-}
-
-//Back Throw ACMD
-unsafe extern "C" fn ssbexo_luigi_back_throw_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    if is_excute(agent) {
-        ATTACK_ABS(agent, *FIGHTER_ATTACK_ABSOLUTE_KIND_THROW, 0, 10.0, 135, 65, 0, 80, 0.0, 1.0, *ATTACK_LR_CHECK_F, 0.0, true, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_S, *COLLISION_SOUND_ATTR_NONE, *ATTACK_REGION_THROW);
-        ATTACK_ABS(agent, *FIGHTER_ATTACK_ABSOLUTE_KIND_CATCH, 0, 3.0, 361, 100, 0, 40, 0.0, 1.0, *ATTACK_LR_CHECK_F, 0.0, true, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_S, *COLLISION_SOUND_ATTR_NONE, *ATTACK_REGION_THROW);
-    }
-    frame(lua_state, 31.0);
-    if is_excute(agent) {
-        CHECK_FINISH_CAMERA(agent, 14, 7);
-    }
-    frame(lua_state, 32.0);
-    if is_excute(agent) {
-        ATK_HIT_ABS(agent, *FIGHTER_ATTACK_ABSOLUTE_KIND_THROW, Hash40::new("throw"), WorkModule::get_int64(boma, *FIGHTER_STATUS_THROW_WORK_INT_TARGET_OBJECT), WorkModule::get_int64(boma, *FIGHTER_STATUS_THROW_WORK_INT_TARGET_HIT_GROUP), WorkModule::get_int64(boma, *FIGHTER_STATUS_THROW_WORK_INT_TARGET_HIT_NO));
-    }
-    frame(lua_state, 33.0);
-    if is_excute(agent) {
-        REVERSE_LR(agent);
-    }
-}
-
-//Back Throw Effect
-unsafe extern "C" fn ssbexo_luigi_back_throw_effect(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    frame(lua_state, 31.0);
-    if is_excute(agent) {
-        LANDING_EFFECT(agent, Hash40::new("sys_atk_smoke"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, false);
-        EFFECT(agent, Hash40::new("sys_attack_line"), Hash40::new("top"), 0, 11.8, 10, -165, 0, 0, 1.6, 0, 0, 0, 0, 0, 0, true);
-    }
-    frame(lua_state, 32.0);
-    if is_excute(agent) {
-        EFFECT(agent, Hash40::new("sys_smash_flash_s"), Hash40::new("throw"), 0, 0, 0, 0, 0, 0, 1.5, 0, 0, 0, 0, 0, 0, true);
-    }
-}
-
-//Back Throw Sound
-unsafe extern "C" fn ssbexo_luigi_back_throw_sound(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    frame(lua_state, 2.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_common_throw_01"));
+        EFFECT(agent, Hash40::new("sys_smash_flash_s"), Hash40::new("top"), 5, 15, 0, 0, 0, 0, 0.9, 0, 0, 0, 0, 0, 0, false);
     }
     frame(lua_state, 4.0);
     if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("vc_luigi_006"));
+        let rand = &Vector3f{x: sv_math::randf(hash40("fighter"), 50.0), y: sv_math::randf(hash40("stage"), 50.0), z: sv_math::randf(hash40("luigi"), 50.0)};
+        let flip = &Vector3f{x: if sv_math::randf(hash40("fighter"), 1.0) == 0.0 {-1.0} else {1.0}, y: if sv_math::randf(hash40("stage"), 1.0) == 0.0 {-1.0} else {1.0}, z: if sv_math::randf(hash40("luigi"), 1.0) == 0.0 {-1.0} else {1.0}};
+        EFFECT_FOLLOW(agent, Hash40::new("sys_mball_beam"), Hash40::new("top"), 0.0, 9.0, 12.0, 0.0 + (rand.x*flip.x), 0, 0, 0.5, true);
+        EFFECT_FOLLOW(agent, Hash40::new("sys_mball_beam"), Hash40::new("top"), 0.0, 9.0, 12.0, 120.0 + (rand.y*flip.y), 0, 0, 0.5, true);
+        EFFECT_FOLLOW(agent, Hash40::new("sys_mball_beam"), Hash40::new("top"), 0.0, 9.0, 12.0, 240.0 + (rand.z*flip.z), 0, 0, 0.5, true);
     }
-    frame(lua_state, 32.0);
+    frame(lua_state, 5.0);
     if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_common_throw_02"));
+        FLASH(agent, 0, 0.25, 1.0, 0.7);
+        EFFECT_FOLLOW(agent, Hash40::new("sys_hit_elec_s"), Hash40::new("top"), 0.0, 9.0, 12.0, 0, 90, 90, 0.4, true);
+        EFFECT_FOLLOW(agent, Hash40::new("sys_sp_flash"), Hash40::new("top"), 0.0, 9.0, 12.0, 0, 90, 90, 0.5, true);
     }
-    frame(lua_state, 52.0);
+    frame(lua_state, 8.0);
     if is_excute(agent) {
-        PLAY_LANDING_SE(agent, Hash40::new("se_luigi_landing02"));
-        PLAY_SE(agent, Hash40::new("vc_luigi_damage01"));
+        COL_NORMAL(agent);
     }
 }
 
-//Back Throw Expression
-unsafe extern "C" fn ssbexo_luigi_back_throw_expression(agent: &mut L2CAgentBase) {
+//Neutral Special Attack Sound
+unsafe extern "C" fn ssbexo_luigi_neutral_special_attack_sound(agent: &mut L2CAgentBase) {
     let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    let expression_common : &mut smash::lua2cpp::L2CFighterAnimcmdExpressionCommon = std::mem::transmute(&mut *agent);
+    frame(lua_state, 5.0);
     if is_excute(agent) {
-        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_TOP, 4);
-    }
-    frame(lua_state, 28.0);
-    if is_excute(agent) {
-        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_R, 4);
-    }
-    frame(lua_state, 32.0);
-    if is_excute(agent) {
-        QUAKE(agent, *CAMERA_QUAKE_KIND_M);
-        ControlModule::set_rumble(boma, Hash40::new("rbkind_attackm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
-    }
-    frame(lua_state, 38.0);
-    if is_excute(agent) {
-        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_NONE, 3);
-    }
-    frame(lua_state, 52.0);
-    if is_excute(agent) {
-        expression_common.expression_LandingHeavyRumble();
-        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 4);
+        PLAY_SE(agent, Hash40::new("vc_luigi_attack07"));
+        PLAY_SE(agent, Hash40::new("se_common_electric_hit_l"));
     }
 }
 
-//Up Throw ACMD
-unsafe extern "C" fn ssbexo_luigi_up_throw_acmd(agent: &mut L2CAgentBase) {
+//Neutral Special Attack Expression
+unsafe extern "C" fn ssbexo_luigi_neutral_special_attack_expression(agent: &mut L2CAgentBase) {
     let lua_state = agent.lua_state_agent;
     let boma = agent.module_accessor;
     if is_excute(agent) {
-        ATTACK_ABS(agent, *FIGHTER_ATTACK_ABSOLUTE_KIND_THROW, 0, 8.0, 90, 72, 0, 70, 0.0, 1.0, *ATTACK_LR_CHECK_F, 0.0, true, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_S, *COLLISION_SOUND_ATTR_NONE, *ATTACK_REGION_THROW);
-        ATTACK_ABS(agent, *FIGHTER_ATTACK_ABSOLUTE_KIND_CATCH, 0, 3.0, 361, 100, 0, 40, 0.0, 1.0, *ATTACK_LR_CHECK_F, 0.0, true, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_S, *COLLISION_SOUND_ATTR_NONE, *ATTACK_REGION_THROW);
-    }
-    frame(lua_state, 19.0);
-    if is_excute(agent) {
-        CHECK_FINISH_CAMERA(agent, 5, 7);
-    }
-    frame(lua_state, 20.0);
-    if is_excute(agent) {
-        ATK_HIT_ABS(agent, *FIGHTER_ATTACK_ABSOLUTE_KIND_THROW, Hash40::new("throw"), WorkModule::get_int64(boma, *FIGHTER_STATUS_THROW_WORK_INT_TARGET_OBJECT), WorkModule::get_int64(boma, *FIGHTER_STATUS_THROW_WORK_INT_TARGET_HIT_GROUP), WorkModule::get_int64(boma, *FIGHTER_STATUS_THROW_WORK_INT_TARGET_HIT_NO));
-    }
-}
-
-//Up Throw Effect
-unsafe extern "C" fn ssbexo_luigi_up_throw_effect(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    frame(lua_state, 9.0);
-    if is_excute(agent) {
-        LANDING_EFFECT(agent, Hash40::new("sys_down_smoke"), Hash40::new("top"), -2, 0, 0, 0, 0, 0, 0.8, 0, 0, 0, 0, 0, 0, false);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
     }
     frame(lua_state, 17.0);
     if is_excute(agent) {
-        LANDING_EFFECT(agent, Hash40::new("sys_landing_smoke"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, false);
-    }
-    frame(lua_state, 19.0);
-    if is_excute(agent) {
-        EFFECT(agent, Hash40::new("sys_smash_flash_s"), Hash40::new("throw"), 0, 0, 0, 0, 0, 0, 1.5, 0, 0, 0, 0, 0, 0, true);
+        ControlModule::set_rumble(boma, Hash40::new("rbkind_55_smash"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
-//Up Throw Sound
-unsafe extern "C" fn ssbexo_luigi_up_throw_sound(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    frame(lua_state, 2.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_common_throw_01"));
-    }
-    wait(lua_state, 15.0);
-    if is_excute(agent) {
-        PLAY_SE(agent, Hash40::new("se_common_throw_02"));
-        PLAY_SEQUENCE(agent, Hash40::new("seq_luigi_rnd_attack"));
-    }
-}
-
-//Up Throw Expression
-unsafe extern "C" fn ssbexo_luigi_up_throw_expression(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    if is_excute(agent) {
-        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
-    }
-    frame(lua_state, 5.0);
-    if is_excute(agent) {
-        ControlModule::set_rumble(boma, Hash40::new("rbkind_nohitm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
-    }
-    frame(lua_state, 18.0);
-    if is_excute(agent) {
-        ControlModule::set_rumble(boma, Hash40::new("rbkind_attackm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
-        QUAKE(agent, *CAMERA_QUAKE_KIND_M);
-    }
-}
-
-//Down Throw ACMD
-unsafe extern "C" fn ssbexo_luigi_down_throw_acmd(agent: &mut L2CAgentBase) {
-    let lua_state = agent.lua_state_agent;
-    let boma = agent.module_accessor;
-    if is_excute(agent) {
-        ATTACK_ABS(agent, *FIGHTER_ATTACK_ABSOLUTE_KIND_THROW, 0, 3.0, 80, 135, 0, 45, 0.0, 1.0, *ATTACK_LR_CHECK_F, 0.0, true, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_S, *COLLISION_SOUND_ATTR_NONE, *ATTACK_REGION_THROW);
-        ATTACK_ABS(agent, *FIGHTER_ATTACK_ABSOLUTE_KIND_CATCH, 0, 3.0, 361, 100, 0, 40, 0.0, 1.0, *ATTACK_LR_CHECK_F, 0.0, true, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_S, *COLLISION_SOUND_ATTR_NONE, *ATTACK_REGION_THROW);
-    }
-    frame(lua_state, 18.0);
-    if is_excute(agent) {
-        ATTACK(agent, 0, 0, Hash40::new("top"), 3.0, 361, 100, 0, 30, 5.0, 0.0, 3.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_OFF, *ATTACK_LR_CHECK_F, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_normal"), *ATTACK_SOUND_LEVEL_S, *COLLISION_SOUND_ATTR_NONE, *ATTACK_REGION_HIP);
-        AttackModule::set_catch_only_all(boma, true, false);
-    }
-    frame(lua_state, 20.0);
-    if is_excute(agent) {
-        CHECK_FINISH_CAMERA(agent, 4, 0);
-    }
-    frame(lua_state, 21.0);
-    if is_excute(agent) {
-        ATK_HIT_ABS(agent, *FIGHTER_ATTACK_ABSOLUTE_KIND_THROW, Hash40::new("throw"), WorkModule::get_int64(boma, *FIGHTER_STATUS_THROW_WORK_INT_TARGET_OBJECT), WorkModule::get_int64(boma, *FIGHTER_STATUS_THROW_WORK_INT_TARGET_HIT_GROUP), WorkModule::get_int64(boma, *FIGHTER_STATUS_THROW_WORK_INT_TARGET_HIT_NO));
-    }
-}
-
-#[skyline::main(name = "z_exo_luigi_normals")]
+#[skyline::main(name = "z_exo_luigi_n")]
 pub fn main() {
     Agent::new("luigi")
-        .acmd("game_attackdash", ssbexo_luigi_dash_attack_acmd, Low)
-        .acmd("game_attackhi3", ssbexo_luigi_up_tilt_acmd, Low)
-        .acmd("game_attacklw3", ssbexo_luigi_down_tilt_acmd, Low)
-        .acmd("game_attacks4", ssbexo_luigi_forward_smash_acmd, Low)
-        .acmd("game_attacks4hi", ssbexo_luigi_forward_smash_hi_acmd, Low)
-        .acmd("game_attacks4lw", ssbexo_luigi_forward_smash_lw_acmd, Low)
-        .acmd("game_attackhi4", ssbexo_luigi_up_smash_acmd, Low)
-        .acmd("game_attacklw4", ssbexo_luigi_down_smash_acmd, Low)
-        .acmd("game_attackairn", ssbexo_luigi_nair_acmd, Low)
-        .acmd("effect_attackairn", ssbexo_luigi_nair_effect, Low)
-        .acmd("sound_attackairn", ssbexo_luigi_nair_sound, Low)
-        .acmd("expression_attackairn", ssbexo_luigi_nair_expression, Low)
-        .acmd("game_attackairf", ssbexo_luigi_fair_acmd, Low)
-        .acmd("game_attackairhi", ssbexo_luigi_uair_acmd, Low)
-        .acmd("game_attackairlw", ssbexo_luigi_dair_acmd, Low)
-        .acmd("game_catch", ssbexo_luigi_grab_acmd, Low)
-        .acmd("effect_catch", ssbexo_luigi_grab_effect, Low)
-        .acmd("sound_catch", ssbexo_luigi_grab_sound, Low)
-        .acmd("expression_catch", ssbexo_luigi_grab_expression, Low)
-        .acmd("game_catchdash", ssbexo_luigi_dash_grab_acmd, Low)
-        .acmd("sound_catchdash", ssbexo_luigi_dash_grab_sound, Low)
-        .acmd("expression_catchdash", ssbexo_luigi_dash_grab_expression, Low)
-        .acmd("game_catchturn", ssbexo_luigi_pivot_grab_acmd, Low)
-        .acmd("sound_catchturn", ssbexo_luigi_pivot_grab_sound, Low)
-        .acmd("expression_catchturn", ssbexo_luigi_pivot_grab_expression, Low)
-        .acmd("game_catchattack", ssbexo_luigi_pummel_acmd, Low)
-        .acmd("effect_catchattack", ssbexo_luigi_pummel_effect, Low)
-        .acmd("expression_catchattack", ssbexo_luigi_pummel_expression, Low)
-        .acmd("game_throwf", ssbexo_luigi_forward_throw_acmd, Low)
-        .acmd("effect_throwf", ssbexo_luigi_forward_throw_effect, Low)
-        .acmd("sound_throwf", ssbexo_luigi_forward_throw_sound, Low)
-        .acmd("expression_throwf", ssbexo_luigi_forward_throw_expression, Low)
-        .acmd("game_throwb", ssbexo_luigi_back_throw_acmd, Low)
-        .acmd("effect_throwb", ssbexo_luigi_back_throw_effect, Low)
-        .acmd("sound_throwb", ssbexo_luigi_back_throw_sound, Low)
-        .acmd("expression_throwb", ssbexo_luigi_back_throw_expression, Low)
-        .acmd("game_throwhi", ssbexo_luigi_up_throw_acmd, Low)
-        .acmd("effect_throwhi", ssbexo_luigi_up_throw_effect, Low)
-        .acmd("sound_throwhi", ssbexo_luigi_up_throw_sound, Low)
-        .acmd("expression_throwhi", ssbexo_luigi_up_throw_expression, Low)
-        .acmd("game_throwlw", ssbexo_luigi_down_throw_acmd, Low)
+        .on_start(exo_luigi_n_on_start)
+        .status(Main, *FIGHTER_STATUS_KIND_SPECIAL_N, luigi_special_n_main_status)
+        .status(Pre, *FIGHTER_LUIGI_STATUS_KIND_SPECIAL_N_ATTACK, luigi_special_n_attack_pre_status)
+        .status(Init, *FIGHTER_LUIGI_STATUS_KIND_SPECIAL_N_ATTACK, luigi_special_n_attack_init_status)
+        .status(Main, *FIGHTER_LUIGI_STATUS_KIND_SPECIAL_N_ATTACK, luigi_special_n_attack_main_status)
+        .status(Exec, *FIGHTER_LUIGI_STATUS_KIND_SPECIAL_N_ATTACK, luigi_special_n_attack_exec_status)
+        .status(End, *FIGHTER_LUIGI_STATUS_KIND_SPECIAL_N_ATTACK, luigi_special_n_attack_end_status)
+        .status(Exit, *FIGHTER_LUIGI_STATUS_KIND_SPECIAL_N_ATTACK, luigi_special_n_attack_exit_status)
+        .acmd("game_specialnattack", ssbexo_luigi_grounded_neutral_special_attack_acmd, Low)
+        .acmd("game_specialairnattack", ssbexo_luigi_aerial_neutral_special_attack_acmd, Low)
+        .acmd("effect_specialnattack", ssbexo_luigi_grounded_neutral_special_attack_effect, Low)
+        .acmd("effect_specialairnattack", ssbexo_luigi_aerial_neutral_special_attack_effect, Low)
+        .acmd("sound_specialnattack", ssbexo_luigi_neutral_special_attack_sound, Low)
+        .acmd("sound_specialairnattack", ssbexo_luigi_neutral_special_attack_sound, Low)
+        .acmd("expression_specialnattack", ssbexo_luigi_neutral_special_attack_expression, Low)
+        .acmd("expression_specialairnattack", ssbexo_luigi_neutral_special_attack_expression, Low)
         .install();
 }
