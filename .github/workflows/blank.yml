@@ -15,14 +15,14 @@ jobs:
     container: 
       image: jugeeya/cargo-skyline:2.1.0
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
     - name: Build release NRO
       run: |
         PATH=$PATH:/root/.cargo/bin /root/.cargo/bin/cargo-skyline skyline build --release
       env:
         HOME: /root
     - name: Upload plugin artifact
-      uses: actions/upload-artifact@v2
+      uses: actions/upload-artifact@v4
       with:
         name: plugin
         path: target/aarch64-skyline-switch/release/lib${{env.PLUGIN_NAME}}.nro
@@ -34,7 +34,7 @@ jobs:
 #       - plugin
 #     steps:
 #     - name: Download all artifacts
-#       uses: actions/download-artifact@v2
+#       uses: actions/download-artifact@v4
 #     - name: Update Release
 #       uses: meeDamian/github-release@2.0
 #       with:
