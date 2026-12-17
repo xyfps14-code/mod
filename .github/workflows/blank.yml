@@ -13,7 +13,7 @@ jobs:
       PLUGIN_NAME: ssbexo
     runs-on: ubuntu-latest
     container: 
-      image: jugeeya/cargo-skyline:2.1.0
+      image: jugeeya/cargo-skyline:latest
     steps:
     - uses: actions/checkout@v4
     - name: Build release NRO
