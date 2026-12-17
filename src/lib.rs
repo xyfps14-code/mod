@@ -34,6 +34,9 @@ const ENABLE_JAB_CANCEL: bool = true; // jab -> tilt
 const ENABLE_AIR_LW_JUMP: bool = true; // jump out of air down special
 const ENABLE_AIR_S_JUMP: bool = true;  // jump out of air side special (any time, not only on hit)
 const ENABLE_UP_B: bool = true;       // up special height
+const ENABLE_LANDING: bool = true;    // less landing lag after aerials
+const ENABLE_UTILT_JUMP: bool = true; // jump out of utilt late in the move
+const ENABLE_AIR_S_DAIR: bool = true; // interrupt air side special with down air
 // Only apply to Shadow's costume slots. Set false to apply to every Wolf (including vanilla).
 const ONLY_SHADOW_SLOTS: bool = true;
 const SHADOW_FIRST_SLOT: i32 = 120;
@@ -79,7 +82,7 @@ const RATES: &[Rate] = &[
     Rate { motion: "attack_air_f",  from: 20.0, to: END,  rate: 1.4 },
     Rate { motion: "attack_air_b",  from: 28.0, to: END,  rate: 1.4 },
     // Uair: a bit faster startup, quicker ending
-    Rate { motion: "attack_air_hi", from: 1.0,  to: 10.0, rate: 1.3 },
+    Rate { motion: "attack_air_hi", from: 1.0,  to: 10.0, rate: 1.5 },
     Rate { motion: "attack_air_hi", from: 26.0, to: END,  rate: 1.4 },
     Rate { motion: "attack_air_lw", from: 1.0,  to: 18.0, rate: 1.7 }, // dair comes out much faster
     Rate { motion: "attack_air_lw", from: 32.0, to: END,  rate: 1.4 },
@@ -88,7 +91,7 @@ const RATES: &[Rate] = &[
     Rate { motion: "throw_b", from: 20.0, to: END, rate: 1.3 },
     // Dthrow (61 frames): no ending lag. GUESSED frame: set "from" to just after release.
     // Uthrow has no speed change now (it's kill power only, see POWERS).
-    Rate { motion: "throw_lw", from: 30.0, to: END, rate: 4.0 },
+    Rate { motion: "throw_lw", from: 24.0, to: END, rate: 5.0 },
     // --- Neutral special: thrown a bit more often, but not spammy (modest speed-up) ---
     Rate { motion: "special_n",           from: 20.0, to: END, rate: 1.3 },
     Rate { motion: "special_air_n",       from: 20.0, to: END, rate: 1.3 },
@@ -138,6 +141,7 @@ const POWERS: &[(&str, f32)] = &[
     ("attack_air_f", 0.80),   // fair into fair / nair / dair
     ("attack_air_b", 0.85),   // two backairs in a row
     ("attack_air_hi", 0.95),  // uair juggles better
+    ("throw_lw", 0.85),       // dthrow: less push so dair/nair follow (throws may ignore this)
 ];
 
 // ------------------------------------------------------------------------------
@@ -174,6 +178,20 @@ const CANCELS: &[Cancel] = &[
 // ------------------------------------------------------------------------------
 const JAB_CANCEL_START: f32 = 4.0;
 const JAB_CANCEL_ON_HIT_ONLY: bool = false; // true = only after the jab connects
+
+// ------------------------------------------------------------------------------
+// Landing lag after aerials. Landing lag is really a param in his plugin, so this
+// speeds up the landing animation instead (same effect on how long you're stuck).
+// Nair and fair land much faster; every other aerial gets a smaller cut.
+// Motion names landing_air_n / landing_air_f are (guesses).
+// ------------------------------------------------------------------------------
+const LANDING_NF_RATE: f32 = 2.2;
+const LANDING_OTHER_RATE: f32 = 1.3;
+// Nair/fair landing can be cancelled into anything from this frame of the landing
+const LANDING_NF_CANCEL_FROM: f32 = 8.0;
+
+// Utilt: first frame you can jump out of it (utilt is ~33 frames long). GUESSED.
+const UTILT_JUMP_FROM: f32 = 20.0;
 
 // ------------------------------------------------------------------------------
 // Up special: higher. Emulates a height multiplier by measuring how far he
@@ -214,6 +232,12 @@ unsafe extern "C" fn shadow_main(fighter: &mut L2CFighterCommon) {
         if is(r.motion) && frame >= r.from && frame <= r.to {
             rate = Some(r.rate);
         }
+    }
+    // Landing after an aerial: speed the landing animation up
+    let in_landing = status == *FIGHTER_STATUS_KIND_LANDING_ATTACK_AIR;
+    let landing_nf = is("landing_air_n") || is("landing_air_f");
+    if ENABLE_LANDING && in_landing {
+        rate = Some(if landing_nf { LANDING_NF_RATE } else { LANDING_OTHER_RATE });
     }
     if ENABLE_RATES {
         match rate {
@@ -312,6 +336,29 @@ unsafe extern "C" fn shadow_main(fighter: &mut L2CFighterCommon) {
         let jumps_max = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_JUMP_COUNT_MAX);
         if ControlModule::check_button_trigger(boma, *CONTROL_PAD_BUTTON_JUMP) && jumps_used < jumps_max {
             StatusModule::change_status_request_from_script(boma, *FIGHTER_STATUS_KIND_JUMP_AERIAL, true);
+        }
+    }
+
+    // --- Nair/fair landing: act out of it early ---
+    if ENABLE_LANDING && in_landing && landing_nf && frame >= LANDING_NF_CANCEL_FROM {
+        CancelModule::enable_cancel(boma);
+    }
+
+    // --- Utilt: jump out of it late in the move ---
+    if ENABLE_UTILT_JUMP
+        && is("attack_hi3")
+        && frame >= UTILT_JUMP_FROM
+        && ControlModule::check_button_trigger(boma, *CONTROL_PAD_BUTTON_JUMP)
+    {
+        StatusModule::change_status_request_from_script(boma, *FIGHTER_STATUS_KIND_JUMP_SQUAT, true);
+    }
+
+    // --- Air side special: interrupt with down air (down + attack, or C-stick down) ---
+    if ENABLE_AIR_S_DAIR && is_air_s {
+        let down = ControlModule::get_stick_y(boma) < -0.5;
+        let cdown = ControlModule::get_sub_stick_y(boma) < -0.7;
+        if cdown || (down && ControlModule::check_button_trigger(boma, *CONTROL_PAD_BUTTON_ATTACK)) {
+            CancelModule::enable_cancel(boma);
         }
     }
 
