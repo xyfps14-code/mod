@@ -61,7 +61,7 @@ unsafe extern "C" fn landing_attack_cancel(fighter: &mut L2CFighterCommon) {
         Some(*FIGHTER_STATUS_KIND_ATTACK_HI3)
     } else if cat1 & *FIGHTER_PAD_CMD_CAT1_FLAG_ATTACK_LW3 != 0 {
         Some(*FIGHTER_STATUS_KIND_ATTACK_LW3)
-    } else if cat1 & *FIGHTER_PAD_CMD_CAT1_FLAG_ATTACK != 0 {
+    } else if cat1 & *FIGHTER_PAD_CMD_CAT1_FLAG_ATTACK_N != 0 {
         Some(*FIGHTER_STATUS_KIND_ATTACK)
     } else {
         None
