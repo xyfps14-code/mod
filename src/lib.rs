@@ -1,7 +1,6 @@
 #![feature(proc_macro_hygiene)]
 #![allow(unused_imports, unused_variables)]
-// Smash Bros EXO: (1) jab 1/2 cancel into tilts on hit, (2) attack out of landing lag.
-// One plugin, every fighter registered by name (same style EXO uses), 8 costume slots each.
+// Luigi only: (1) jab 1/2 cancel into tilts on hit, (2) attack out of landing lag.
 
 use {
     smash::{
@@ -178,101 +177,10 @@ unsafe extern "C" fn exo_cancels_frame(fighter: &mut L2CFighterCommon) {
     }
 }
 
-// Internal fighter names (unknown names are simply ignored)
-const FIGHTERS: &[&str] = &[
-    "mario",
-    "donkey",
-    "link",
-    "samus",
-    "samusd",
-    "yoshi",
-    "kirby",
-    "fox",
-    "pikachu",
-    "luigi",
-    "ness",
-    "captain",
-    "purin",
-    "peach",
-    "daisy",
-    "koopa",
-    "sheik",
-    "zelda",
-    "mariod",
-    "pichu",
-    "falco",
-    "marth",
-    "lucina",
-    "younglink",
-    "ganon",
-    "mewtwo",
-    "roy",
-    "chrom",
-    "gamewatch",
-    "metaknight",
-    "pit",
-    "pitb",
-    "szerosuit",
-    "wario",
-    "snake",
-    "ike",
-    "pzenigame",
-    "pfushigisou",
-    "plizardon",
-    "diddy",
-    "lucas",
-    "sonic",
-    "dedede",
-    "pikmin",
-    "lucario",
-    "robot",
-    "toonlink",
-    "wolf",
-    "murabito",
-    "rockman",
-    "wiifit",
-    "rosetta",
-    "littlemac",
-    "gekkouga",
-    "miifighter",
-    "miiswordsman",
-    "miigunner",
-    "palutena",
-    "pacman",
-    "reflet",
-    "shulk",
-    "koopajr",
-    "duckhunt",
-    "ryu",
-    "ken",
-    "cloud",
-    "kamui",
-    "bayonetta",
-    "inkling",
-    "ridley",
-    "simon",
-    "richter",
-    "krool",
-    "shizue",
-    "gaogaen",
-    "packun",
-    "jack",
-    "brave",
-    "buddy",
-    "dolly",
-    "master",
-    "tantan",
-    "pickel",
-    "edge",
-    "eflame",
-    "elight",
-    "demon",
-    "trail",
-    "popo",
-    "nana",
-];
+// Only Luigi
+const FIGHTERS: &[&str] = &["luigi"];
 
-#[skyline::main(name = "z_exo_cancels")]
+#[skyline::main(name = "z_luigi_cancels")]
 pub fn main() {
     for name in FIGHTERS {
         Agent::new(*name)
