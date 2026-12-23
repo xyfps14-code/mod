@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 skyline = { git = "https://github.com/ultimate-research/skyline-rs" }
-smash = { git = "https://github.com/WuBoytH/smash-rs" }
+skyline_smash = { git = "https://github.com/ultimate-research/skyline-smash", features = ["weak_l2cvalue"] }
 smash_script = { git = "https://github.com/WuBoytH/smash-script", branch = "development" }
 smashline = { git = "https://github.com/HDR-Development/smashline.git" }
 
