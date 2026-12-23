@@ -19,14 +19,21 @@ jobs:
       - name: Install cargo-skyline
         run: cargo install cargo-skyline --locked
 
-      - name: Download the Switch toolchain
+      - name: Set up the Switch toolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          for attempt in 1 2 3 4 5; do
-            cargo skyline update-std && exit 0
-            echo "update-std failed (attempt $attempt), retrying in 60s"
-            sleep 60
-          done
-          exit 1
+          DATE=$(gh api "repos/skyline-rs/rust-src/commits?sha=skyline&author=bors&per_page=1" --jq '.[0].commit.author.date' | cut -c1-10)
+          echo "Base toolchain: nightly-$DATE"
+          test -n "$DATE"
+          rustup toolchain install "nightly-$DATE" --profile minimal
+          DEST="$HOME/.cargo/skyline/toolchain/skyline"
+          mkdir -p "$(dirname "$DEST")"
+          cp -r "$(rustup run "nightly-$DATE" rustc --print sysroot)" "$DEST"
+          rm -rf "$DEST/lib/rustlib/src"
+          mkdir -p "$DEST/lib/rustlib/src"
+          git clone --recurse-submodules --shallow-submodules --depth 1 --branch skyline https://github.com/skyline-rs/rust-src "$DEST/lib/rustlib/src/rust"
+          rustup toolchain link skyline-v3 "$DEST"
 
       - name: Build plugin
         run: cargo skyline build --release
