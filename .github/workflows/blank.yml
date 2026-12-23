@@ -16,15 +16,22 @@ jobs:
       image: jugeeya/cargo-skyline:latest
     steps:
     - uses: actions/checkout@v4
-    - name: Build release NRO
+    - name: Update the Switch Rust toolchain
       run: |
         export PATH=$PATH:/root/.cargo/bin
-        for i in 1 2 3; do
-          /root/.cargo/bin/cargo-skyline skyline build --release && exit 0
-          echo "build attempt $i failed, retrying in 60s"
+        for i in 1 2 3 4 5; do
+          /root/.cargo/bin/cargo-skyline skyline update-std && exit 0
+          echo "update-std attempt $i failed, retrying in 60s"
           sleep 60
         done
         exit 1
+      env:
+        HOME: /root
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    - name: Build release NRO
+      run: |
+        export PATH=$PATH:/root/.cargo/bin
+        /root/.cargo/bin/cargo-skyline skyline build --release
       env:
         HOME: /root
     - name: Upload plugin artifact
