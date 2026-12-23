@@ -1,7 +1,8 @@
 [package]
-name = "z_custom_overrides"
+name = "ko_freeze"
 version = "0.1.0"
-edition = "2018"
+authors = ["you"]
+edition = "2021"
 
 [package.metadata.skyline]
 titleid = "01006A800016E000"
@@ -10,10 +11,10 @@ titleid = "01006A800016E000"
 crate-type = ["cdylib"]
 
 [dependencies]
-skyline = { git = "https://github.com/ultimate-research/skyline-rs.git" }
-smash = { package = "skyline_smash", git = "https://github.com/ultimate-research/skyline-smash.git", features = ["weak_l2cvalue"] }
-smash_script = { git = "https://github.com/blu-dev/smash-script.git", branch = "development" }
-smashline = { git = "https://github.com/blu-dev/smashline-2.git" }
+skyline = { git = "https://github.com/ultimate-research/skyline-rs" }
+skyline_smash = { git = "https://github.com/ultimate-research/skyline-smash.git", features = ["weak_l2cvalue"] }
+smash_singletons = { git = "https://github.com/WuBoytH/smash_singletons.git" }
+smash_script = { git = "https://github.com/WuBoytH/smash-script.git", branch = "development" }
 
 [patch.crates-io]
 skyline = { git = "https://github.com/ultimate-research/skyline-rs.git" }
@@ -22,7 +23,5 @@ skyline = { git = "https://github.com/ultimate-research/skyline-rs.git" }
 panic = "abort"
 
 [profile.release]
-opt-level = 'z'
 panic = "abort"
 lto = true
-codegen-units = 1
