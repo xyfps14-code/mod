@@ -3,50 +3,37 @@ name: Rust
 on:
   push:
     branches: [ main ]
-  pull_request:
-    branches: [ main ]
   workflow_dispatch:
 
 jobs:
-  plugin:
-    env:
-      PLUGIN_NAME: mario_fair
-      HOME: /root
+  build:
     runs-on: ubuntu-latest
-    container:
-      image: devkitpro/devkita64:20220821
-    defaults:
-      run:
-        shell: bash
     steps:
-    - name: Install system packages
-      run: |
-        apt-get update
-        DEBIAN_FRONTEND=noninteractive apt-get install -y curl git build-essential pkg-config libssl-dev ca-certificates
-    - uses: actions/checkout@v4
-    - name: Install Rust and cargo-skyline
-      run: |
-        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
-        export PATH=$PATH:/root/.cargo/bin
-        rustup install stable
-        cargo install cargo-skyline
-    - name: Install the Switch Rust toolchain
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        export PATH=$PATH:/root/.cargo/bin
-        for i in 1 2 3 4 5; do
-          cargo skyline update-std && exit 0
-          echo "update-std attempt $i failed, retrying in 60s"
-          sleep 60
-        done
-        exit 1
-    - name: Build release NRO
-      run: |
-        export PATH=$PATH:/root/.cargo/bin
-        cargo skyline build --release
-    - name: Upload plugin artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: plugin
-        path: target/aarch64-skyline-switch/release/lib${{env.PLUGIN_NAME}}.nro
+      - uses: actions/checkout@v4
+
+      - name: Install a current Rust
+        run: |
+          rustup update stable
+          rustup default stable
+
+      - name: Install cargo-skyline
+        run: cargo install cargo-skyline --locked
+
+      - name: Download the Switch toolchain
+        run: |
+          for attempt in 1 2 3 4 5; do
+            cargo skyline update-std && exit 0
+            echo "update-std failed (attempt $attempt), retrying in 60s"
+            sleep 60
+          done
+          exit 1
+
+      - name: Build plugin
+        run: cargo skyline build --release
+
+      - name: Upload plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin
+          path: target/aarch64-skyline-switch/release/*.nro
+          if-no-files-found: error
