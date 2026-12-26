@@ -1,90 +1,85 @@
-use smash::app::lua_bind::*;
-use smash::hash40;
+#![feature(proc_macro_hygiene)]
+#![allow(unused_macros, unused_imports)]
+
+use smash::phx::Hash40;
 use smash::lib::lua_const::*;
-use smash::lua2cpp::L2CFighterCommon;
+use smash::app::*;
+use smash::app::lua_bind::*;
+use smash::lua2cpp::L2CAgentBase;
+use smash_script::*;
 use smashline::*;
+use smashline::Priority::*;
 
-// Set to false to let jabs cancel into tilts even when they miss.
-const ONLY_ON_HIT_OR_SHIELD: bool = true;
-// How much faster a move finishes after it hits. 1.0 is unchanged.
-const ON_HIT_SPEED: f32 = 1.3;
-
-unsafe extern "C" fn mario_jab_cancel(fighter: &mut L2CFighterCommon) {
-    let boma = fighter.module_accessor;
-
-    if StatusModule::status_kind(boma) != *FIGHTER_STATUS_KIND_ATTACK {
-        return;
+unsafe extern "C" fn mario_fair_smash_script(fighter: &mut L2CAgentBase) {
+    sv_animcmd::frame(fighter.lua_state_agent, 4.0);
+    if macros::is_excute(fighter) {
+        WorkModule::on_flag(fighter.module_accessor, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
     }
-    let motion = MotionModule::motion_kind(boma);
-    if motion != hash40("attack_11") && motion != hash40("attack_12") {
-        return;
+    sv_animcmd::frame(fighter.lua_state_agent, 17.0);
+    if macros::is_excute(fighter) {
+        macros::ATTACK(fighter, 0, 0, Hash40::new("shoulderr"), 15.0, 280, 35, 0, 30, 4.0, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_fire"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_FIRE, *ATTACK_REGION_PUNCH);
+        macros::ATTACK(fighter, 1, 0, Hash40::new("armr"), 15.0, 280, 35, 0, 30, 4.0, 3.2, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_fire"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_FIRE, *ATTACK_REGION_PUNCH);
+        AttackModule::set_optional_hit_sound(fighter.module_accessor, 0, Hash40::new("se_common_punch_hit_l"));
+        AttackModule::set_optional_hit_sound(fighter.module_accessor, 1, Hash40::new("se_common_punch_hit_l"));
     }
-    if ONLY_ON_HIT_OR_SHIELD
-        && !AttackModule::is_infliction_status(boma, *COLLISION_KIND_MASK_HIT)
-        && !AttackModule::is_infliction_status(boma, *COLLISION_KIND_MASK_SHIELD)
-    {
-        return;
+    sv_animcmd::frame(fighter.lua_state_agent, 18.0);
+    if macros::is_excute(fighter) {
+        macros::ATTACK(fighter, 0, 0, Hash40::new("shoulderr"), 14.0, 280, 35, 0, 30, 4.0, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_fire"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_FIRE, *ATTACK_REGION_PUNCH);
+        macros::ATTACK(fighter, 1, 0, Hash40::new("armr"), 15.0, 280, 35, 0, 30, 4.6, 3.4, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_fire"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_FIRE, *ATTACK_REGION_PUNCH);
+        AttackModule::set_optional_hit_sound(fighter.module_accessor, 0, Hash40::new("se_common_punch_hit_l"));
+        AttackModule::set_optional_hit_sound(fighter.module_accessor, 1, Hash40::new("se_common_punch_hit_l"));
     }
-
-    let cat1 = ControlModule::get_command_flag_cat(boma, 0);
-    let next = if cat1 & *FIGHTER_PAD_CMD_CAT1_FLAG_ATTACK_S3 != 0 {
-        *FIGHTER_STATUS_KIND_ATTACK_S3
-    } else if cat1 & *FIGHTER_PAD_CMD_CAT1_FLAG_ATTACK_HI3 != 0 {
-        *FIGHTER_STATUS_KIND_ATTACK_HI3
-    } else if cat1 & *FIGHTER_PAD_CMD_CAT1_FLAG_ATTACK_LW3 != 0 {
-        *FIGHTER_STATUS_KIND_ATTACK_LW3
-    } else {
-        return;
-    };
-
-    // Turn around first if side tilt is aimed behind Mario.
-    if next == *FIGHTER_STATUS_KIND_ATTACK_S3
-        && ControlModule::get_stick_x(boma) * PostureModule::lr(boma) < 0.0
-    {
-        PostureModule::reverse_lr(boma);
-        PostureModule::update_rot_y_lr(boma);
+    sv_animcmd::frame(fighter.lua_state_agent, 22.0);
+    if macros::is_excute(fighter) {
+        macros::ATTACK(fighter, 0, 0, Hash40::new("shoulderr"), 14.0, 280, 35, 0, 30, 4.0, 0.0, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_fire"), *ATTACK_SOUND_LEVEL_M, *COLLISION_SOUND_ATTR_FIRE, *ATTACK_REGION_PUNCH);
+        macros::ATTACK(fighter, 1, 0, Hash40::new("armr"), 15.0, 280, 35, 0, 30, 4.6, 3.2, 0.0, 0.0, None, None, None, 1.0, 1.0, *ATTACK_SETOFF_KIND_ON, *ATTACK_LR_CHECK_POS, false, 0, 0.0, 0, false, false, false, false, true, *COLLISION_SITUATION_MASK_GA, *COLLISION_CATEGORY_MASK_ALL, *COLLISION_PART_MASK_ALL, false, Hash40::new("collision_attr_fire"), *ATTACK_SOUND_LEVEL_L, *COLLISION_SOUND_ATTR_FIRE, *ATTACK_REGION_PUNCH);
+        AttackModule::set_optional_hit_sound(fighter.module_accessor, 0, Hash40::new("se_common_punch_hit_l"));
+        AttackModule::set_optional_hit_sound(fighter.module_accessor, 1, Hash40::new("se_common_punch_hit_l"));
     }
-
-    StatusModule::change_status_request_from_script(boma, next, false);
-}
-
-// Tilts, dash attack and aerials recover faster once they hit.
-unsafe extern "C" fn mario_combo_speed(fighter: &mut L2CFighterCommon) {
-    let boma = fighter.module_accessor;
-    let status = StatusModule::status_kind(boma);
-    let is_combo_move = status == *FIGHTER_STATUS_KIND_ATTACK_S3
-        || status == *FIGHTER_STATUS_KIND_ATTACK_HI3
-        || status == *FIGHTER_STATUS_KIND_ATTACK_LW3
-        || status == *FIGHTER_STATUS_KIND_ATTACK_DASH
-        || status == *FIGHTER_STATUS_KIND_ATTACK_AIR;
-
-    if is_combo_move && AttackModule::is_infliction_status(boma, *COLLISION_KIND_MASK_HIT) {
-        MotionModule::set_rate(boma, ON_HIT_SPEED);
+    sv_animcmd::frame(fighter.lua_state_agent, 23.0);
+    if macros::is_excute(fighter) {
+        AttackModule::clear_all(fighter.module_accessor);
+    }
+    sv_animcmd::frame(fighter.lua_state_agent, 43.0);
+    if macros::is_excute(fighter) {
+        WorkModule::off_flag(fighter.module_accessor, *FIGHTER_STATUS_ATTACK_AIR_FLAG_ENABLE_LANDING);
     }
 }
 
-// Skips the landing delay after any aerial.
-unsafe extern "C" fn mario_no_landing_lag(fighter: &mut L2CFighterCommon) {
-    let boma = fighter.module_accessor;
-    let status = StatusModule::status_kind(boma);
-    let aerial_landing = status == *FIGHTER_STATUS_KIND_LANDING_ATTACK_AIR
-        || (status == *FIGHTER_STATUS_KIND_LANDING
-            && StatusModule::prev_status_kind(boma, 0) == *FIGHTER_STATUS_KIND_ATTACK_AIR);
-
-    if aerial_landing {
-        StatusModule::change_status_request_from_script(boma, *FIGHTER_STATUS_KIND_WAIT, false);
+unsafe extern "C" fn mario_fair_effect_script(fighter: &mut L2CAgentBase) {
+    sv_animcmd::frame(fighter.lua_state_agent, 4.0);
+    if macros::is_excute(fighter) {
+        macros::EFFECT(fighter, Hash40::new("sys_smash_flash"), Hash40::new("handr"), 0, 0, 0, 0, 0, 0, 0.8, 0, 0, 0, 0, 0, 0, true);
+    }
+    sv_animcmd::frame(fighter.lua_state_agent, 7.0);
+    if macros::is_excute(fighter) {
+        macros::EFFECT_FOLLOW_FLIP(fighter, Hash40::new("mario_fb_shoot"), Hash40::new("mario_fb_shoot"), Hash40::new("haver"), 0.75, -1, 0, 0, -45, 0, 0.5, true, *EF_FLIP_YZ);
+    }
+    sv_animcmd::frame(fighter.lua_state_agent, 14.0);
+    if macros::is_excute(fighter) {
+        macros::EFFECT_FOLLOW_FLIP(fighter, Hash40::new("mario_fb_bullet_r"), Hash40::new("mario_fb_bullet_l"), Hash40::new("handr"), 0, 0, 0, 0, 0, 0, 0.3, true, *EF_FLIP_YZ);
+    }
+    sv_animcmd::frame(fighter.lua_state_agent, 17.0);
+    if macros::is_excute(fighter) {
+        macros::EFFECT_FOLLOW_FLIP(fighter, Hash40::new("sys_attack_arc_b"), Hash40::new("sys_attack_arc_b"), Hash40::new("top"), 0, 7, -1, -3, -11, -113, 1.1, true, *EF_FLIP_YZ);
+        macros::LAST_EFFECT_SET_RATE(fighter, 0.5);
+    }
+    sv_animcmd::frame(fighter.lua_state_agent, 20.0);
+    if macros::is_excute(fighter) {
+        macros::LAST_EFFECT_SET_RATE(fighter, 1.0);
+    }
+    sv_animcmd::frame(fighter.lua_state_agent, 23.0);
+    if macros::is_excute(fighter) {
+        macros::EFFECT_OFF_KIND(fighter, Hash40::new("mario_fb_shoot"), false, false);
+        macros::EFFECT_OFF_KIND(fighter, Hash40::new("mario_fb_bullet_r"), false, false);
+        macros::EFFECT_OFF_KIND(fighter, Hash40::new("mario_fb_bullet_l"), false, false);
     }
 }
 
-unsafe extern "C" fn mario_frame(fighter: &mut L2CFighterCommon) {
-    mario_jab_cancel(fighter);
-    mario_combo_speed(fighter);
-    mario_no_landing_lag(fighter);
-}
-
-#[skyline::main(name = "mario_jab_cancel")]
+#[skyline::main(name = "mario_fair")]
 pub fn main() {
     Agent::new("mario")
-        .on_line(Main, mario_frame)
+        .game_acmd("game_attackairf", mario_fair_smash_script, Low)
+        .effect_acmd("effect_attackairf", mario_fair_effect_script, Low)
         .install();
 }
